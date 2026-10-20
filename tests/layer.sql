@@ -57,6 +57,10 @@ CREATE TABLE "{schema}".channel (
     city_slug            TEXT,
     is_local             BOOLEAN NOT NULL DEFAULT FALSE,
 
+    -- T-160. Группа карточки в индексе: indexed, first, wave-<N>. NULL —
+    -- закрыта, страница отвечает с `noindex, follow` и в карту не входит.
+    index_grp            TEXT,
+
     UNIQUE (platform, username_lower)
 );
 

@@ -12,8 +12,10 @@
 """
 from __future__ import annotations
 
+import logging
+import threading
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import psycopg2
@@ -23,9 +25,31 @@ import psycopg2.pool
 
 from app.query import FLAGS, RANGES, SORTS, Filters
 
+log = logging.getLogger("showcase")
+
 
 class ShowcaseUnavailable(RuntimeError):
     """Боевой схемы нет: дамп ни разу не собирался или указатель пуст."""
+
+
+@dataclass(frozen=True)
+class IndexState:
+    """Состав индекса боевой схемы (T-160): открытые карточки по группам.
+
+    `counts` — (группа, площадка) → число карточек с этим `index_grp`. Пусто,
+    если схема собрана до T-160 (колонки нет) или открытых нет вовсе: тогда
+    витрина работает как раньше, без запрета на карточках.
+    """
+    schema: str
+    counts: dict = field(default_factory=dict)
+
+    @property
+    def active(self) -> bool:
+        return bool(self.counts)
+
+    def size(self, group: str, platform: str | None = None) -> int:
+        return sum(n for (g, p), n in self.counts.items()
+                   if g == group and (platform is None or p == platform))
 
 
 @dataclass(frozen=True)
@@ -105,6 +129,10 @@ def pages_in(total: int, size: int) -> int:
 class Showcase:
     def __init__(self, dsn: str, pool_min: int = 1, pool_max: int = 8):
         self._pool = psycopg2.pool.ThreadedConnectionPool(pool_min, pool_max, dsn)
+        # Состав индекса боевой схемы (T-160): схема после сборки не меняется,
+        # поэтому считается один раз на схему, а не на каждую карточку.
+        self._index: dict[str, IndexState] = {}
+        self._index_lock = threading.Lock()
 
     def close(self) -> None:
         self._pool.closeall()
@@ -503,6 +531,52 @@ class Showcase:
             return []
         except psycopg2.errors.UndefinedColumn:
             return []
+
+    # ── состав индекса (T-160) ───────────────────────────────────────────
+    def index_state(self) -> IndexState:
+        """Открытые карточки боевой схемы по группам и площадкам.
+
+        Группу каждой карточке ставит сборщик (`channel.index_grp`), здесь она
+        только считается. Схема без колонки (собрана до T-160) или без единой
+        открытой карточки даёт пустой состав, и витрина работает как раньше:
+        закрыть всё из-за отсутствия данных хуже, чем не закрыть ничего. Об этом
+        один warning на схему в каждом процессе сервиса.
+        """
+        with self._cursor() as (cur, build):
+            with self._index_lock:
+                known = self._index.get(build.schema)
+            if known is not None:
+                return known
+            try:
+                cur.execute("SELECT index_grp, platform, count(*) AS n FROM channel "
+                            "WHERE index_grp IS NOT NULL GROUP BY index_grp, platform")
+                counts = {(r["index_grp"], r["platform"]): r["n"] for r in cur.fetchall()}
+                reason = "нет ни одной открытой карточки"
+            except psycopg2.errors.UndefinedColumn:
+                counts = {}
+                reason = "нет колонки index_grp (собрана до T-160)"
+            state = IndexState(build.schema, counts)
+            with self._index_lock:
+                first_look = build.schema not in self._index
+                self._index = {build.schema: state}
+        if first_look and not counts:
+            log.warning("состав индекса: в боевой схеме %s %s — карточки открыты все, "
+                        "карта карточек кусками по id, как до T-160", build.schema, reason)
+        return state
+
+    def sitemap_group(self, group: str, platform: str | None, limit: int) -> list[dict]:
+        """Карточки группы для её файла карты, по id, не больше `limit`."""
+        where, params = "index_grp = %s", [group]
+        if platform:
+            where += " AND platform = %s"
+            params.append(platform)
+        with self._cursor() as (cur, _):
+            cur.execute(f"""
+                SELECT platform, username_lower,
+                       COALESCE(changed_at, built_at) AS changed_at
+                FROM channel WHERE {where} ORDER BY id LIMIT %s
+            """, params + [limit])
+            return cur.fetchall()
 
     # ── sitemap ──────────────────────────────────────────────────────────
     def channels_total(self) -> int:

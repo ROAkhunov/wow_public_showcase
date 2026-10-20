@@ -239,12 +239,16 @@ def test_noindex_on_every_response_while_the_switch_is_on(layer, client):
 
 
 def test_switch_off_opens_indexing_but_keeps_deep_pages_closed(layer, make_client):
+    """С T-160 открыта для индекса только карточка с группой из дампа
+    (`index_grp`), остальные отвечают `noindex, follow`, как вторая страница
+    каталога: краулер проходит их насквозь, но в индекс они не идут."""
     for i in range(1, 61):
-        layer.channel(i, "tg", f"chan{i:03d}")
+        layer.channel(i, "tg", f"chan{i:03d}", index_grp="first" if i == 1 else None)
     layer.go_live()
     client = make_client(noindex=False)
 
     assert "noindex" not in client.get("/tg/chan001").headers.get("x-robots-tag", "")
+    assert client.get("/tg/chan002").headers.get("x-robots-tag") == "noindex, follow"
     assert "noindex" not in client.get("/").headers.get("x-robots-tag", "")
 
     second = client.get("/?page=2")

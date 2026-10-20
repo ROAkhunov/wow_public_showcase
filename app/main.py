@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from contextlib import asynccontextmanager
 from datetime import timezone
 from email.utils import format_datetime, parsedate_to_datetime
@@ -62,6 +63,42 @@ MIN_LANDING_CHANNELS = 10
 
 #: сколько похожих каналов стоит в подвале карточки.
 SIMILAR_LIMIT = 8
+
+#: 18+ — тематика со слагом `18` (T-160). Её подборки открываются людям, но идут
+#: с `noindex, follow` и в карту разделов не попадают; карточки 18+ закрывает
+#: сборщик (`index_grp` у них всегда пуст).
+ADULT_CATEGORY = "18"
+
+#: номера файлов карты карточек (T-160). Номер закреплён за группой, чтобы файл
+#: не менял смысл от волны к волне: 1–4 — first на tg, vk, max, yt, 5 — indexed,
+#: волна wave-<N> — под номером N + 4. Таблица номеров — `deploy/README.md`.
+FIRST_FILES = ("tg", "vk", "max", "yt")
+INDEXED_FILE = 5
+WAVE_FILE_SHIFT = 4
+_WAVE = re.compile(r"wave-([2-9]|[1-9][0-9]+)")
+
+
+def file_group(number: int) -> tuple[str, str | None] | None:
+    """Группа и площадка файла карты по его номеру."""
+    if 1 <= number <= len(FIRST_FILES):
+        return "first", FIRST_FILES[number - 1]
+    if number == INDEXED_FILE:
+        return "indexed", None
+    if number > INDEXED_FILE:
+        return f"wave-{number - WAVE_FILE_SHIFT}", None
+    return None
+
+
+def group_files(state) -> list[int]:
+    """Номера файлов непустых групп по порядку: пустая группа в индекс карты не
+    идёт, её номер отвечает 404."""
+    numbers = [n for n, platform in enumerate(FIRST_FILES, start=1)
+               if state.size("first", platform)]
+    if state.size("indexed"):
+        numbers.append(INDEXED_FILE)
+    waves = {int(m.group(1)) for m in (_WAVE.fullmatch(g) for g, _ in state.counts) if m}
+    return numbers + [n + WAVE_FILE_SHIFT for n in sorted(waves)]
+
 
 #: страницы города (T-134): заголовок и строка под ним по площадкам, `{}` это
 #: город в родительном падеже. Порядок ключей задаёт и выбор площадки при
@@ -435,8 +472,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if (chosen, slug) in landing_pairs():
                 return RedirectResponse(category_url(slug, chosen), status_code=301)
             return RedirectResponse(f"/{chosen}?cat={quote(slug)}", status_code=301)
-        # Тонкая тематика (T-156) людям нужна, индексу нет.
-        if not thick_category(slug):
+        # Тонкая тематика (T-156) людям нужна, индексу нет. 18+ тоже (T-160).
+        if not thick_category(slug) or slug == ADULT_CATEGORY:
             request.state.robots = FOLLOW_ONLY
         return catalog_page(
             request, title=name, subtitle=f"Каналы в категории «{name}»",
@@ -461,6 +498,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # показывать незачем, список остаётся доступен параметром в разделе.
         if (platform, slug) not in landing_pairs():
             return not_found(request, "Такой подборки нет")
+        # Подборка 18+ открывается людям, но в индекс не идёт (T-160).
+        if slug == ADULT_CATEGORY:
+            request.state.robots = FOLLOW_ONLY
         site = PLATFORM_NAMES[platform]
         return catalog_page(
             request, title=f"{name} · {site}",
@@ -603,8 +643,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/sitemap.xml")
     def sitemap_index(request: Request):
+        # С T-160 в карте только открытые карточки, по файлу на группу под
+        # закреплённым номером. Дамп без признака — карта как раньше: все
+        # карточки кусками по id.
+        state = app.state.db.index_state()
+        files = group_files(state) if state.active else range(1, sitemap_chunks() + 1)
         xml = app.state.templates.get_template("sitemap_index.xml").render(
-            chunks=range(1, sitemap_chunks() + 1), origin=settings.site_origin)
+            files=files, origin=settings.site_origin)
         return Response(xml, media_type="application/xml")
 
     # Разделы отдельным файлом карты, а не в общей нумерации: карточек 143
@@ -613,15 +658,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # ответил бы 404.
     @app.get("/sitemap-sections.xml")
     def sitemap_sections(request: Request):
-        build = app.state.db.build()
         rows = app.state.db.sections()
         # Пустой раздел в карту не идёт: приглашать краулера на пустую
-        # страницу незачем.
+        # страницу незачем. Подборки 18+ тоже (T-160): они вне индекса.
+        # Тот же отбор повторяет сборщик, считая первые страницы подборок:
+        # правка здесь — правка там (`_index_sections_sql`, T-160).
         urls = ["/"] if any(r["platform"] == "" and r["category_slug"] == ""
                             and r["channels"] for r in rows) else []
         for row in rows:
             platform, slug, count = row["platform"], row["category_slug"], row["channels"]
-            if not count:
+            if not count or slug == ADULT_CATEGORY:
                 continue
             if platform and not slug:
                 urls.append(f"/{platform}")
@@ -637,8 +683,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         urls += [city_url(c["slug"]) for c in sorted(city_totals(city_rows).values(),
                                                      key=lambda c: c["slug"])
                  if c["channels"] >= MIN_LANDING_CHANNELS and c["platforms"] > 1]
+        # `lastmod` у разделов нет (T-160): он был датой сборки у всех сразу и
+        # каждое утро объявлял, что изменился весь сайт.
         xml = app.state.templates.get_template("sitemap_sections.xml").render(
-            urls=urls, origin=settings.site_origin, lastmod=build.built_at.date())
+            urls=urls, origin=settings.site_origin)
         return Response(xml, media_type="application/xml")
 
     # Номер принимается строкой и проверяется руками: на `/sitemap-abc.xml`
@@ -646,9 +694,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # неизвестный адрес нужна страница 404.
     def channels_file(request: Request, number: str) -> Response:
         n = positive_int(number)
-        if n is None or n > sitemap_chunks():
+        if n is None:
             return not_found(request, "Такого файла карты сайта нет")
-        rows = app.state.db.sitemap_chunk(n, settings.sitemap_chunk)
+        state = app.state.db.index_state()
+        if state.active:
+            # T-160: файл группы. Пустая группа и ничей номер — 404.
+            group = file_group(n)
+            size = state.size(*group) if group else 0
+            if not size:
+                return not_found(request, "Такого файла карты сайта нет")
+            if size > settings.sitemap_chunk:
+                log.warning("карта сайта: в группе %s%s карточек %d, больше предела файла "
+                            "%d — файл обрезан", group[0],
+                            f" {group[1]}" if group[1] else "", size, settings.sitemap_chunk)
+            rows = app.state.db.sitemap_group(*group, limit=settings.sitemap_chunk)
+        else:
+            if n > sitemap_chunks():
+                return not_found(request, "Такого файла карты сайта нет")
+            rows = app.state.db.sitemap_chunk(n, settings.sitemap_chunk)
         xml = app.state.templates.get_template("sitemap.xml").render(
             rows=rows, origin=settings.site_origin)
         return Response(xml, media_type="application/xml")
@@ -830,6 +893,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if feed > max(row["feed_pages"], 1):
             return not_found(request, "Такой страницы ленты нет")
         if feed > 1:
+            request.state.robots = FOLLOW_ONLY
+        elif row.get("index_grp") is None and app.state.db.index_state().active:
+            # T-160: карточка вне первого этапа и открытых волн. Страница та же
+            # и отвечает 200, краулер проходит её насквозь, но в индекс она не
+            # идёт. Группу ставит сборщик (`index_grp`), витрина её только читает.
             request.state.robots = FOLLOW_ONLY
         build = app.state.db.build()
         marks = freshness(build)
