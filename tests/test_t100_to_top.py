@@ -31,7 +31,7 @@ def live(layer):
     return layer.go_live()
 
 
-LONG_PAGES = ("/", "/tg", "/category/finance/tg", "/tg/finance_1", "/privacy")
+LONG_PAGES = ("/", "/tg", "/category/finance/tg", "/tg/finance_1", "/privacy", "/podborki")
 CATALOG_PAGES = ("/", "/tg", "/category/finance/tg")
 SHORT_PAGES = ("/report", "/report/thanks", "/no-such-page-xyz")
 

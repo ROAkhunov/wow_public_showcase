@@ -196,12 +196,15 @@ def test_general_list_is_sorted_and_paginated_like_the_root(live, make_client):
 
 
 def test_general_page_texts(live, client):
+    """Заголовок как с T-137, подзаголовок и описание по T-160.1 (п. 6.2): YT
+    в общую страницу не входит, площадки без каналов не пишутся."""
     html = client.get("/city/kazan").text
-    line = "Местные каналы и группы Казани в Telegram, ВКонтакте и MAX: подписчики, охваты и реклама"
+    line = "15 местных каналов: 12 в Telegram, 3 группы ВКонтакте"
     assert title(html) == "Каналы и группы Казани — Fomobase"
     assert h1(html) == "Каналы и группы Казани"
     assert f"<p>{line}</p>" in html
-    assert description(html) == line
+    assert description(html) == ("Местные каналы Казани в одном списке: 12 в Telegram, "
+                                 "3 группы ВКонтакте.")
 
 
 def test_general_page_has_no_numbers_paragraph(live, client):

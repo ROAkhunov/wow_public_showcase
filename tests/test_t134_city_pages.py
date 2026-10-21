@@ -134,29 +134,34 @@ def test_filters_work_on_the_city_page(live, client):
 
 # ── тексты ───────────────────────────────────────────────────────────────────
 
-@pytest.mark.parametrize("path, head, line", [
+# Заголовок как с T-134, подзаголовок и описание по T-160.1 (п. 6.2): число
+# местных каналов списка, без строки цифр в слое — описание из одного
+# предложения.
+@pytest.mark.parametrize("path, head, line, desc", [
     ("/city/kazan/tg", "Telegram-каналы Казани",
-     "Местные Telegram-каналы Казани: подписчики, охваты и реклама"),
+     "10 местных тг-каналов, по числу подписчиков",
+     "10 местных Telegram-каналов Казани."),
     ("/city/moskva/vk", "Группы ВКонтакте Москвы",
-     "Местные группы и паблики ВКонтакте Москвы: подписчики, охваты и реклама"),
+     "1 местное сообщество ВК, по числу подписчиков",
+     "1 местная группа ВКонтакте Москвы."),
     ("/city/moskva/max", "Каналы MAX Москвы",
-     "Местные каналы MAX Москвы: подписчики, охваты и реклама"),
+     "0 местных каналов в Максе, по числу подписчиков",
+     "0 местных каналов MAX Москвы."),
 ])
-def test_title_heading_and_line_follow_the_table(live, client, path, head, line):
+def test_title_heading_and_line_follow_the_table(live, client, path, head, line, desc):
     html = client.get(path).text
     assert title(html) == f"{head} — Fomobase"
     assert h1(html) == head
     assert f"<p>{line}</p>" in html
-    assert description(html) == line
+    assert description(html) == desc
 
 
-def test_the_paragraph_carries_the_numbers_of_the_city_not_of_the_platform(live, client):
+def test_no_numbers_line_under_the_heading_any_more(live, client):
+    """Строка с цифрами раздела снята (T-160.1): одна фраза с подставленными
+    числами на всех подборках. Цифры города теперь в блоке «Что в подборке»."""
     body = client.get("/city/kazan/tg").text
-    assert "В подборке 10 каналов" in body
-    assert "медианный охват поста 7" in body and "700" in body
-    assert "рекламная история есть у 33%" in body
-    assert "99" not in re.search(r'<p class="sub section-note">(.*?)</p>', body).group(1)
-    assert "500" not in re.search(r'<p class="sub section-note">(.*?)</p>', body).group(1)
+    assert "section-note" not in body
+    assert "В подборке 10 каналов" not in body
 
 
 def test_the_page_points_at_itself(live, client):

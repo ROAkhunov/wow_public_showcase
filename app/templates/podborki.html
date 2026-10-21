@@ -1,0 +1,93 @@
+{% extends "base.html" %}
+{#
+  «Все подборки» (T-160.1, п. 4 и 6.6): площадки, тематики и города со
+  ссылками ровно на подборки карты разделов (`section_map` в `main.py`, тот
+  же список, что у `sitemap-sections.xml`). Серых чисел без ссылки нет: у
+  тематики и города чипы только у пар, у которых есть своя страница.
+
+  Карточек тематик и городов видно восемь, остальные под `<details>` «Ещё N»;
+  раскрытый блок сворачивается той же кнопкой, без скрипта.
+#}
+
+{% block title %}Подборки каналов по темам и городам — Fomobase{% endblock %}
+{% block description %}Подборки каналов по {{ hub.topics | length }} {{ tx.dative(hub.topics | length, 'тематике', 'тематикам') }} и {{ hub.cities | length }} {{ tx.dative(hub.cities | length, 'городу', 'городам') }} в Telegram, ВКонтакте, MAX и YouTube, всего {{ tx.with_count(hub.total, tx.PODBORKA) }}. У каждой число каналов и доля рекламы.{% endblock %}
+
+{% block toup %}{% include "_to_top.html" %}{% endblock %}
+
+{% block hero %}
+<div class="hero">
+  <h1>Все подборки каналов</h1>
+  <p>Подборка это список каналов одной тематики или одного города, на одной площадке
+    или на всех сразу, по числу подписчиков. В каждой есть разбор цифр: чем её каналы
+    отличаются от остальных и кто покупает рекламу, а в подборках от 20 каналов ещё и кто
+    растёт быстрее. Всего {{ tx.with_count(hub.total, tx.PODBORKA) }}, данные на
+    {{ built_at | date_ru }}, реклама по маркировке за полгода.</p>
+</div>
+{% endblock %}
+
+{% macro pair_chips(item) -%}
+{%- if item.pairs %}
+<div class="hub-chips">
+  {%- for p in item.pairs %}
+  <a class="chip" href="{{ p.url }}"><span class="dot plat--{{ p.platform }}" aria-hidden="true">{{ platform_codes[p.platform] }}</span>{{ platform_names[p.platform] }} {{ p.channels | num }}</a>
+  {%- endfor %}
+</div>
+{%- endif %}
+{%- endmacro %}
+
+{% macro topic_card(c) %}
+<div class="hub-card">
+  <div class="t"><a href="{{ c.url }}">{{ c.name }}</a><span>{{ tx.with_count(c.channels, tx.CHANNEL) }}</span></div>
+  <div class="m">{% if c.views_median %}охват поста {{ c.views_median | num }} · {% endif %}{% if c.ads_share is not none %}реклама у {{ tx.percent(c.ads_share) }} каналов{% endif %}</div>
+  {{ pair_chips(c) }}
+</div>
+{% endmacro %}
+
+{% macro city_card(c) %}
+<div class="hub-card">
+  <div class="t"><a href="{{ c.url }}">{{ c.name }}</a><span>{{ tx.with_count(c.channels, tx.CHANNEL) }}</span></div>
+  {{ pair_chips(c) }}
+</div>
+{% endmacro %}
+
+{% macro cards(items, card, forms) %}
+<div class="hub-grid">{% for c in items[:hub.pinned] %}{{ card(c) }}{% endfor %}</div>
+{% set rest = items[hub.pinned:] %}
+{% if rest %}
+<details class="hub-more">
+  <summary class="btn btn--ghost"><span class="o">Ещё {{ tx.with_count(rest | length, forms) }}</span><span class="c">Свернуть</span></summary>
+  <div class="hub-grid">{% for c in rest %}{{ card(c) }}{% endfor %}</div>
+</details>
+{% endif %}
+{% endmacro %}
+
+{% block body %}
+{% if hub.platforms %}
+<section class="hub-sec">
+  <h2>По площадкам</h2>
+  <div class="hub-plat">
+    {% for p in hub.platforms %}
+    <a href="{{ p.url }}"><span class="ds-label">{{ platform_names[p.platform] }}</span>
+      <span class="n">{{ p.channels | num }}</span>
+      <span class="sub">{% if p.views_median %}охват поста {{ p.views_median | num }} · {% endif %}{% if p.ads_share is not none %}реклама у {{ tx.percent(p.ads_share) }}{% endif %}</span></a>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+
+{% if hub.topics %}
+<section class="hub-sec">
+  <h2>По тематикам</h2>
+  <p class="sub">{{ tx.with_count(hub.topics | length, tx.TOPIC) }}, {{ tx.with_count(hub.topic_pairs, tx.PODBORKA) }} по площадкам. Число у площадки это каналы в подборке.</p>
+  {{ cards(hub.topics, topic_card, tx.TOPIC) }}
+</section>
+{% endif %}
+
+{% if hub.cities %}
+<section class="hub-sec">
+  <h2>По городам</h2>
+  <p class="sub">{{ tx.with_count(hub.cities | length, tx.CITY) }}, {{ tx.with_count(hub.city_pairs, tx.PODBORKA) }} по площадкам. Только местные каналы и группы.</p>
+  {{ cards(hub.cities, city_card, tx.CITY) }}
+</section>
+{% endif %}
+{% endblock %}

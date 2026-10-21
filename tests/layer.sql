@@ -40,6 +40,11 @@ CREATE TABLE "{schema}".channel (
 
     last_post_at         TIMESTAMPTZ,
     growth_90d           DOUBLE PRECISION,
+    -- T-160.1. Прирост подписчиков за 28 дней до последней точки истории (не
+    -- старше двух недель): в процентах только от базы 1 000, штуками от любой.
+    -- NULL, если точки на 28 дней раньше нет или последняя старше.
+    growth_28d           NUMERIC,
+    subs_delta_28d       INTEGER,
 
     adv_total            INTEGER NOT NULL DEFAULT 0,
     adv_repeat           INTEGER NOT NULL DEFAULT 0,
@@ -155,4 +160,81 @@ CREATE TABLE "{schema}".city_section (
     views_median BIGINT,
     ads_share    DOUBLE PRECISION,
     PRIMARY KEY (platform, city_slug)
+);
+
+-- T-160.1. Адреса склеенных тематик-дублей: slug рубрики, которая ссылается на
+-- другую, и slug основной. Витрина отвечает по ним 301 на основную.
+CREATE TABLE "{schema}".category_alias (
+    slug      TEXT PRIMARY KEY,
+    main_slug TEXT NOT NULL
+);
+
+-- T-160.1. Цифры подборок для блока «Что в подборке». Ключ подборки как у
+-- section: пустая строка значит «все». Площадка ('tg', '', ''), тематика
+-- ('', '<slug>', ''), пара ('tg', '<slug>', ''), город × площадка
+-- ('tg', '', '<город>'), общая страница города ('', '', '<город>'). Строки у
+-- подборок карты разделов, кроме главной. Считает сборщик, витрина выводит.
+CREATE TABLE "{schema}".landing_stats (
+    platform      TEXT NOT NULL DEFAULT '',
+    category_slug TEXT NOT NULL DEFAULT '',
+    city_slug     TEXT NOT NULL DEFAULT '',
+    channels      INTEGER NOT NULL DEFAULT 0,
+    ads_share     DOUBLE PRECISION,
+    views_median  BIGINT,
+    posts_median  NUMERIC,
+    growth_median DOUBLE PRECISION,
+    growing_share DOUBLE PRECISION,
+    growth_n      INTEGER NOT NULL DEFAULT 0,
+    companies     INTEGER NOT NULL DEFAULT 0,
+    ip_count      INTEGER NOT NULL DEFAULT 0,
+    ip_channels   INTEGER NOT NULL DEFAULT 0,
+    -- база сравнения вывода: '' вся база, 'tg' площадка, 'local:tg' местные
+    -- каналы площадки, 'local' все местные каналы.
+    base          TEXT NOT NULL,
+    PRIMARY KEY (platform, category_slug, city_slug)
+);
+
+-- Срезы подборки: growth, reach или abs (у MAX), clean; до 5 каналов в каждом.
+CREATE TABLE "{schema}".landing_slice (
+    platform      TEXT NOT NULL DEFAULT '',
+    category_slug TEXT NOT NULL DEFAULT '',
+    city_slug     TEXT NOT NULL DEFAULT '',
+    kind          TEXT NOT NULL,
+    rank          INTEGER NOT NULL,
+    channel_id    BIGINT NOT NULL REFERENCES "{schema}".channel(id) ON DELETE CASCADE,
+    PRIMARY KEY (platform, category_slug, city_slug, kind, rank)
+);
+
+-- Компании-рекламодатели подборки за 180 дней, первые 8. Только компании с
+-- 10-значным ИНН: имён и ИНН ИП здесь нет (T-139).
+CREATE TABLE "{schema}".landing_advertiser (
+    platform      TEXT NOT NULL DEFAULT '',
+    category_slug TEXT NOT NULL DEFAULT '',
+    city_slug     TEXT NOT NULL DEFAULT '',
+    rank          INTEGER NOT NULL,
+    label         TEXT NOT NULL,
+    inn           TEXT NOT NULL,
+    channels      INTEGER NOT NULL,
+    placements    INTEGER NOT NULL,
+    PRIMARY KEY (platform, category_slug, city_slug, rank)
+);
+
+-- Вывод подборки: факты и ключи, слова подставляет витрина. kind: ads, views,
+-- growth, posts, biggest, adv; direction: above, below, у adv вид фразы
+-- (leader, local_leader, scattered, few, single, ip_only, none).
+CREATE TABLE "{schema}".landing_fact (
+    platform      TEXT NOT NULL DEFAULT '',
+    category_slug TEXT NOT NULL DEFAULT '',
+    city_slug     TEXT NOT NULL DEFAULT '',
+    rank          INTEGER NOT NULL,
+    kind          TEXT NOT NULL,
+    direction     TEXT,
+    value         DOUBLE PRECISION,
+    base_value    DOUBLE PRECISION,
+    band          TEXT,
+    band_n        INTEGER,
+    variant       INTEGER NOT NULL,
+    label         TEXT,
+    channel_id    BIGINT REFERENCES "{schema}".channel(id) ON DELETE CASCADE,
+    PRIMARY KEY (platform, category_slug, city_slug, rank)
 );

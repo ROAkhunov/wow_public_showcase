@@ -1,0 +1,44 @@
+{#
+  Блок «Что в подборке» (T-160.1): вывод из цифр подборки, три среза по пять
+  каналов, компании-рекламодатели за полгода. Стоит в начале списка, перед
+  строкой сортировки, только на первой странице без фильтров и сортировки.
+
+  Всё посчитано сборщиком (`landing_*`), слова подставлены в `texts.digest`:
+  шаблон только раскладывает готовые строки. Пустой срез не выводится, нет
+  срезов — нет ряда; нет компаний — нет ряда компаний (ИП без компаний уже
+  названы во фразе вывода). Блок в серверном HTML, не свёрнут, без скрипта.
+#}
+<section class="panel digest">
+  <h2>Что в подборке</h2>
+  {% if digest.lead %}<p class="digest-lead">{{ digest.lead }}</p>{% endif %}
+  {% if digest.slices %}
+  <div class="digest-cols">
+    {% for s in digest.slices %}
+    <div class="digest-col">
+      <h3 class="digest-h">{{ s.title }}</h3>
+      <ol class="digest-rank">
+        {% for it in s['items'] %}
+        <li><span class="n">{{ loop.index }}</span>
+          <a href="{{ it.href }}" title="{{ it.name }}">{{ it.name }}</a>
+          <span class="v{% if it.up %} up{% endif %}">{{ it.value }}</span>
+          {% if it.note %}<span class="note">{{ it.note }}</span>{% endif %}</li>
+        {% endfor %}
+      </ol>
+      <p class="digest-hint">{{ s.hint }}</p>
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+  {% if digest.chips %}
+  <div class="digest-adv">
+    <h3 class="digest-h">Кто рекламировался за полгода</h3>
+    <p class="sub">компании по маркировке рекламы (erid) и число их каналов</p>
+    <div class="digest-chips">
+      {% for c in digest.chips %}<span class="chip">{{ c }}</span>
+      {% endfor %}
+      {% if digest.ip_tail %}<span class="sub">{{ digest.ip_tail }}</span>{% endif %}
+    </div>
+  </div>
+  {% endif %}
+</section>
+<p class="sub digest-how">{{ digest.how }}</p>

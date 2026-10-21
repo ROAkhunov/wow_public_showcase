@@ -294,16 +294,14 @@ def test_channel_title_names_the_platform_the_handle_and_the_brand(live, client)
     assert len(title) <= 70, f"{len(title)}: {title}"
 
 
-def test_sections_carry_a_paragraph_built_from_their_own_numbers(live, client):
-    for path in ("/tg", "/category/finance", "/category/finance/tg"):
+def test_sections_no_longer_carry_the_numbers_line(live, client):
+    """T-160.1 сняла абзац «В подборке N каналов, медианный охват…»: одна фраза
+    с подставленными числами на всех подборках. Цифры раздела теперь в блоке
+    «Что в подборке» из `landing_*`."""
+    for path in ("/", "/tg", "/category/finance", "/category/finance/tg"):
         body = client.get(path).text
-        assert "В подборке" in body, path
-        assert "медианный охват поста" in body, path
-        assert "рекламная история" in body, path
-
-
-def test_the_root_has_no_section_paragraph(live, client):
-    assert "В подборке" not in client.get("/").text
+        assert "В подборке" not in body, path
+        assert "рекламная история есть у" not in body, path
 
 
 def test_main_avatar_says_what_it_shows(layer, client):

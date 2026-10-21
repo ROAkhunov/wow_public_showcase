@@ -1,16 +1,25 @@
 {% extends "base.html" %}
 {% import "_filters.html" as f %}
 
-{% block title %}{{ title }} — Fomobase{% endblock %}
-{% block description %}{{ subtitle }}{% endblock %}
+{# Тексты подборки (T-160.1, п. 6): H1, title, строка под заголовком и
+   description собираются в `texts.py` по типу подборки. Описание больше не
+   повторяет строку под заголовком: в нём фраза вывода из цифр подборки. #}
+{% block title %}{{ words.title }}{% endblock %}
+{% block description %}{{ words.description }}{% endblock %}
 {# Канонический адрес пары «площадка + тематика» — её собственная страница,
    а не адрес с параметром: список один, адрес у него один (T-83). #}
 {% block canonical %}{% if canonical_url %}{{ canonical_url }}{% else %}{{ base_url }}{% if page.number > 1 %}?page={{ page.number }}{% endif %}{% endif %}{% endblock %}
 
 {% block hero %}
 <div class="hero">
-  <h1>{{ title }}</h1>
-  <p>{{ subtitle }}</p>
+  {# Крошки подборки (T-160.1, п. 6.7) над H1, от «Все подборки». Звено ведёт
+     только на адрес из карты разделов, последнее без ссылки. Та же цепочка
+     уходит роботу `BreadcrumbList` вторым блоком разметки. #}
+  {% if crumbs %}<nav class="breadcrumbs">
+    {%- for name, href in crumbs %}{% if not loop.first %} · {% endif %}{% if href %}<a href="{{ href }}">{{ name }}</a>{% else %}{{ name }}{% endif %}{% endfor -%}
+  </nav>{% endif %}
+  <h1>{{ words.h1 }}</h1>
+  <p>{{ words.subtitle }}</p>
 </div>
 {% endblock %}
 
@@ -37,6 +46,7 @@
 <aside class="side-desktop">{{ f.filter_form(base_url, filters, section, 'd', categories_visible, categories_rest, selected_category, landings, city_filter) }}</aside>
 
 <div class="listing">
+{% if digest %}{% include "_digest.html" %}{% endif %}
 <div class="bar">
   {# Сортировка — ссылки, а не кнопки: кнопка без клиентского кода никуда не
      ведёт. Краулеру они закрыты `nofollow`, иначе обход ушёл бы в четыре
@@ -55,9 +65,6 @@
   <span class="count">Найдено <b>{{ page.total | num }}</b>
     {{ plural(page.total, 'канал', 'канала', 'каналов') }}</span>
 </div>
-{# Цифры раздела: сколько каналов, медианный охват, доля с рекламной историей.
-   Всё посчитано сборщиком и приезжает колонками — витрина ничего не считает. #}
-{% if section_note %}<p class="sub section-note">{{ section_note }}</p>{% endif %}
 {% if coverage_line %}<p class="sub">{{ coverage_line }}</p>{% endif %}
 
 <div class="list">

@@ -1190,3 +1190,73 @@ body:has(details.side-mobile[open]) .to-top {
 /* Та же адресная гашение (T-108): якорь «Ещё» ставит браузерный фокус на
    карточку поста, рамка вокруг всей ленты читалась бы как поломка. */
 .post:focus { outline: none; }
+
+/* ── Блок «Что в подборке» (T-160.1) ────────────────────────────────────────
+   Свои цифры подборки над списком: вывод из цифр, три среза по пять каналов,
+   компании-рекламодатели чипами. Вид — вариант A прототипа (решение PO 20.10).
+   Панель стоит первой в колонке списка, поэтому верхний отступ панели снят. */
+.panel.digest { margin-top: 0; margin-bottom: var(--sp-2); }
+.digest-lead { margin: 0 0 var(--sp-4); line-height: 1.55; }
+.digest-lead a { color: var(--accent-dark); }
+/* Три среза в ряд, на узком экране один под другим. Высоту блока на телефоне
+   не ограничиваем (решение по умолчанию 35). */
+.digest-cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-4); }
+@media (max-width: 860px) { .digest-cols { grid-template-columns: 1fr; } }
+.digest-col { border: 1px solid var(--line-soft); border-radius: var(--r-md); padding: var(--sp-3); min-width: 0; }
+/* Заголовки срезов и ряда компаний — H3 по смыслу, лейбл по виду. */
+.digest-h {
+  margin: 0; font-size: var(--fs-label); line-height: 1.3; font-weight: 600;
+  letter-spacing: var(--tracking-label); text-transform: uppercase; color: var(--muted);
+}
+.digest-rank { list-style: none; margin: var(--sp-2) 0; padding: 0; display: grid; gap: 6px; }
+.digest-rank li { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: var(--sp-2); align-items: baseline; }
+.digest-rank .n { color: var(--muted); font-size: var(--fs-meta); }
+.digest-rank a { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.digest-rank .v { font-weight: 600; white-space: nowrap; }
+.digest-rank .note { grid-column: 2 / 4; color: var(--dim); font-size: var(--fs-meta); margin-top: -4px; }
+.digest-hint { margin: 0; color: var(--muted); font-size: var(--fs-meta); }
+.digest-adv { margin-top: var(--sp-4); }
+.digest-adv > .sub { margin: 2px 0 var(--sp-2); }
+.digest-chips { display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; }
+/* Чип компании — подпись, а не ссылка: без курсора-руки и без подсветки. */
+.digest-chips .chip { cursor: default; }
+.digest-chips .chip:hover { border-color: var(--line); background: var(--surface); color: inherit; }
+.digest-how { margin: 0 0 var(--sp-4); }
+
+/* ── «Все подборки» (T-160.1) ──────────────────────────────────────────────
+   Площадки, тематики и города карточками со ссылками на подборки карты
+   разделов. Вид — вариант A прототипа: два ряда по четыре карточки, остальное
+   под «Ещё». */
+.hub-sec { margin-bottom: var(--sp-6); }
+.hub-sec > h2 { font-size: var(--fs-h3); font-weight: 700; margin: 0 0 var(--sp-2); }
+.hub-sec > .sub { margin: 0 0 var(--sp-4); }
+.hub-plat { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sp-3); }
+@media (max-width: 860px) { .hub-plat { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.hub-plat a {
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg);
+  padding: var(--sp-4); display: grid; gap: 4px;
+}
+.hub-plat a:hover { border-color: var(--accent-line); }
+.hub-plat .n { font-size: var(--fs-h3); font-weight: 700; }
+.hub-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sp-3); }
+@media (max-width: 1100px) { .hub-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 640px) { .hub-grid { grid-template-columns: 1fr; } }
+.hub-card {
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg);
+  padding: var(--sp-4); display: grid; gap: var(--sp-2); align-content: start; min-width: 0;
+}
+.hub-card .t { display: flex; justify-content: space-between; gap: var(--sp-3); align-items: baseline; }
+.hub-card .t a { font-weight: 700; font-size: var(--fs-lead); }
+.hub-card .t a:hover { color: var(--accent-dark); }
+.hub-card .t span { color: var(--dim); font-size: var(--fs-meta); white-space: nowrap; }
+.hub-card .m { color: var(--dim); font-size: var(--fs-meta); }
+.hub-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+/* «Ещё N» раскрывает хвост и превращается в «Свернуть» под ним — без скрипта:
+   подписи меняет `[open]`, кнопка уезжает вниз через `order`. */
+.hub-more > summary { list-style: none; display: inline-flex; margin: var(--sp-3) 0; cursor: pointer; }
+.hub-more > summary::-webkit-details-marker { display: none; }
+.hub-more .c, .hub-more[open] .o { display: none; }
+.hub-more[open] .c { display: inline; }
+.hub-more[open] { display: flex; flex-direction: column; align-items: flex-start; }
+.hub-more[open] > summary { order: 2; }
+.hub-more[open] > .hub-grid { width: 100%; margin-top: var(--sp-3); }

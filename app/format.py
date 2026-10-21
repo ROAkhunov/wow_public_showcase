@@ -150,24 +150,6 @@ def channel_title(name: str, username: str, platform: str, limit: int = TITLE_LI
     return f"{clip(name, room - 1) if len(name) > room else name} {tail}"
 
 
-def section_note(row) -> str | None:
-    """Абзац с цифрами под заголовком раздела.
-
-    Разделы были заголовком, строкой подзаголовка и таблицей — под запросы это
-    тонко. Цифры приезжают колонками из дампа: сервис их не считает, а
-    печатает.
-    """
-    if not row or not row.get("channels"):
-        return None
-    count = row["channels"]
-    parts = [f"В подборке {num(count)} {plural(count, 'канал', 'канала', 'каналов')}"]
-    if row.get("views_median"):
-        parts.append(f"медианный охват поста {num(row['views_median'])}")
-    if row.get("ads_share") is not None:
-        parts.append(f"рекламная история есть у {pct(row['ads_share'], 0)} каналов")
-    return ", ".join(parts) + "."
-
-
 # ── T-120: описание канала не продаёт рекламу мимо нас ──────────────────────
 #
 # Описание стоит на карточке рядом с нашей кнопкой, и у 54% телеграм-каналов с

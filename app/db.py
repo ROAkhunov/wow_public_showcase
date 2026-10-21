@@ -133,6 +133,9 @@ class Showcase:
         # поэтому считается один раз на схему, а не на каждую карточку.
         self._index: dict[str, IndexState] = {}
         self._index_lock = threading.Lock()
+        # Схемы без таблиц `landing_*` (T-160.1), о которых уже предупредили:
+        # warning один на схему в процессе, а не на каждую подборку.
+        self._landing_missing: set[str] = set()
 
     def close(self) -> None:
         self._pool.closeall()
@@ -514,6 +517,69 @@ class Showcase:
         rows = self._maybe("SELECT city_slug FROM city WHERE lower(name) = lower(%s) "
                            "ORDER BY city_slug", (name,))
         return [r["city_slug"] for r in rows]
+
+    # ── склеенные тематики (T-160.1) ─────────────────────────────────────
+    def category_main(self, slug: str) -> str | None:
+        """Slug основной тематики, если `slug` — склеенный дубль, иначе None.
+
+        Таблицы нет в схеме, собранной до T-160.1: тогда дублей не бывает, и
+        адреса отвечают как раньше.
+        """
+        rows = self._maybe("SELECT main_slug FROM category_alias WHERE slug = %s", (slug,))
+        return rows[0]["main_slug"] if rows else None
+
+    # ── цифры подборки (T-160.1) ─────────────────────────────────────────
+    def landing(self, platform: str = "", category_slug: str = "",
+                city_slug: str = "") -> dict | None:
+        """Цифры, срезы, компании и вывод подборки, или None, если строки нет.
+
+        Ключ как у `section`: пустая строка значит «все». Всё посчитано
+        сборщиком; срезы приезжают с колонками каналов, которые в них
+        выводятся, факт `biggest` — с именем и адресом канала. В схеме без
+        таблиц `landing_*` (собрана до T-160.1) блока нет, и об этом один
+        warning на схему в каждом процессе.
+        """
+        key = (platform, category_slug, city_slug)
+
+        def where(alias: str = "") -> str:
+            return (f"{alias}platform = %s AND {alias}category_slug = %s "
+                    f"AND {alias}city_slug = %s")
+        with self._cursor() as (cur, build):
+            try:
+                cur.execute(f"SELECT * FROM landing_stats WHERE {where()}", key)
+                stats = cur.fetchone()
+                if not stats:
+                    return None
+                cur.execute(f"""
+                    SELECT s.kind, s.rank, c.id, c.platform, c.username, c.username_lower,
+                           c.display_name, c.subscribers, c.views_organic, c.ad_share_30d,
+                           c.posts_30d, c.growth_28d, c.subs_delta_28d
+                    FROM landing_slice s JOIN channel c ON c.id = s.channel_id
+                    WHERE {where('s.')}
+                    ORDER BY s.kind, s.rank
+                """, key)
+                slices = cur.fetchall()
+                cur.execute(f"SELECT rank, label, channels, placements FROM landing_advertiser "
+                            f"WHERE {where()} ORDER BY rank", key)
+                advertisers = cur.fetchall()
+                cur.execute(f"""
+                    SELECT f.*, c.platform AS ch_platform, c.username_lower AS ch_username_lower,
+                           COALESCE(c.display_name, c.username) AS ch_name
+                    FROM landing_fact f LEFT JOIN channel c ON c.id = f.channel_id
+                    WHERE {where('f.')}
+                    ORDER BY f.rank
+                """, key)
+                facts = cur.fetchall()
+            except (psycopg2.errors.UndefinedTable, psycopg2.errors.UndefinedColumn) as exc:
+                with self._index_lock:
+                    first = build.schema not in self._landing_missing
+                    self._landing_missing.add(build.schema)
+                if first:
+                    log.warning("цифры подборок: в боевой схеме %s нет таблиц landing_* "
+                                "(собрана до T-160.1, %s) — блока «Что в подборке» нет",
+                                build.schema, type(exc).__name__)
+                return None
+        return dict(stats=stats, slices=slices, advertisers=advertisers, facts=facts)
 
     def _maybe(self, sql: str, params: tuple = ()) -> list[dict]:
         """Выборка, которой может не быть в боевой схеме.

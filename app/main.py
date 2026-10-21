@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 from contextlib import asynccontextmanager
 from datetime import timezone
 from email.utils import format_datetime, parsedate_to_datetime
@@ -25,6 +26,7 @@ from fastapi.templating import Jinja2Templates
 from app import format as fmt
 from app import jsonld
 from app import report as rep
+from app import texts as tx
 from app.chart import sparkline
 from app.db import Page, Showcase, ShowcaseUnavailable, pages_in
 from app.links import wow_url
@@ -100,17 +102,15 @@ def group_files(state) -> list[int]:
     return numbers + [n + WAVE_FILE_SHIFT for n in sorted(waves)]
 
 
-#: страницы города (T-134): заголовок и строка под ним по площадкам, `{}` это
-#: город в родительном падеже. Порядок ключей задаёт и выбор площадки при
+#: страницы города (T-134): заголовок по площадкам, `{}` это город в
+#: родительном падеже. Порядок ключей задаёт и выбор площадки при
 #: равенстве на `/city/<slug>`. YT здесь нет: на дампе 24.09 у него не больше
-#: семи местных каналов на город, до порога не дотягивает ни один.
+#: семи местных каналов на город, до порога не дотягивает ни один. Строка под
+#: заголовком и описание с T-160.1 собираются в `texts.city_pair_texts`.
 CITY_TEXTS = {
-    "tg": ("Telegram-каналы {}",
-           "Местные Telegram-каналы {}: подписчики, охваты и реклама"),
-    "vk": ("Группы ВКонтакте {}",
-           "Местные группы и паблики ВКонтакте {}: подписчики, охваты и реклама"),
-    "max": ("Каналы MAX {}",
-            "Местные каналы MAX {}: подписчики, охваты и реклама"),
+    "tg": "Telegram-каналы {}",
+    "vk": "Группы ВКонтакте {}",
+    "max": "Каналы MAX {}",
 }
 
 
@@ -123,8 +123,27 @@ CITY_PLATFORMS = tuple(CITY_TEXTS)
 CITIES_PINNED = 10
 
 
+#: страница «Все подборки» (T-160.1): ссылки ровно на подборки карты разделов.
+HUB_URL = "/podborki"
+HUB_NAME = "Все подборки"
+
+#: сколько карточек тематик и городов видно на «Все подборки» без «Ещё»:
+#: два ряда по четыре на десктопе (решение PO 20.10 по прототипу).
+HUB_PINNED = 8
+
+
 def city_title(platform: str, name_gen: str) -> str:
-    return CITY_TEXTS[platform][0].format(name_gen)
+    return CITY_TEXTS[platform].format(name_gen)
+
+
+#: звено крошек короче стольких букв Яндекс из цепочки выбрасывает (T-160.1).
+CRUMB_MIN_LETTERS = 4
+
+
+def city_crumb(name: str) -> str:
+    """Город в крошках: «г. Уфа», если в имени меньше четырёх букв."""
+    letters = sum(ch.isalpha() for ch in name)
+    return f"г. {name}" if letters < CRUMB_MIN_LETTERS else name
 
 
 def city_url(slug: str, platform: str | None = None) -> str:
@@ -237,7 +256,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     templates.env.globals.update(plural=fmt.plural, platform_names=PLATFORM_NAMES,
                                  platform_codes=PLATFORM_CODES, platforms=PLATFORMS,
                                  city_platforms=CITY_PLATFORMS, max_back=rep.MAX_BACK,
-                                 settings=settings, wow_url=wow_url)
+                                 settings=settings, wow_url=wow_url, tx=tx,
+                                 hub_url=HUB_URL)
     app.state.templates = templates
 
     @asynccontextmanager
@@ -306,16 +326,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """
         return positive_int(request.query_params.get("page", "1"))
 
-    def catalog_page(request: Request, *, title: str, subtitle: str, base_url: str,
+    def catalog_page(request: Request, *, kind: str, base_url: str,
                      platform: str | None = None, category: str | None = None,
+                     category_name: str | None = None,
                      section: str | None = None, counts: dict | None = None,
-                     landing: bool = False, city: str | None = None,
-                     note_row: dict | None = None):
+                     landing: bool = False, city: dict | None = None):
         """Один ход всех каталожных страниц: номер → адрес → выборка → рендер.
 
         Каталог, раздел площадки и раздел категории отличаются только заголовком
         и условием выборки, поэтому пагинация, её 404 и нормализация адреса
         живут в одном месте.
+
+        `kind` — тип подборки для текстов, крошек и блока «Что в подборке»
+        (T-160.1): root, platform, category, pair, city_pair, city. `city` —
+        строка справочника городов (слаг, имя, родительный падеж).
 
         Порядок проверок важен: номер страницы разбирается ПЕРВЫМ. Мусор в нём
         означает несуществующую страницу, и адрес с мусором в двух местах должен
@@ -332,12 +356,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # На городе тематика работает параметром (T-137), срезается `?cat=`
         # только там, где тематика уже задана адресом.
         filters, _ = parse(request.query_params, allow_category=category is None)
+        # `?cat=` склеенного дубля (T-160.1) переезжает на основную тематику
+        # сразу каноническим адресом: его могли запомнить робот и закладки.
+        if filters.category:
+            main = app.state.db.category_main(filters.category)
+            if main:
+                moved = Filters(filters.ranges, filters.flags, main, filters.sort)
+                return RedirectResponse(moved.url(base_url, n), status_code=301)
         if request.url.query != filters.query(n):
             return RedirectResponse(filters.url(base_url, n), status_code=301)
 
+        city_slug = city["city_slug"] if city else None
         page = app.state.db.catalog(platform=platform, category=category,
                                     page=n, size=settings.page_size, filters=filters,
-                                    city=city,
+                                    city=city_slug,
                                     platforms=CITY_PLATFORMS if city else None)
         # Страница за последней — такой же несуществующий адрес, как неизвестный
         # канал: пустой список со статусом 200 краулер копил бы себе в индекс.
@@ -377,16 +409,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if (platform and filters.category and not landing and not city
                 and page.number == 1 and (platform, filters.category) in landings):
             canonical_url = category_url(filters.category, platform)
-        # Цифры страницы города лежат не в `section`, а в `city_section`: без
-        # явной строки абзац печатал бы цифры всего раздела площадки.
-        # На общей странице города (T-137) абзаца нет вовсе: цифр «все
-        # площадки» по городу в дампе нет.
-        if city:
-            note = fmt.section_note(note_row) if note_row else None
-        elif platform or selected_category:
-            note = fmt.section_note(app.state.db.section(platform or "", selected_category or ""))
-        else:
-            note = None
+
+        # Цифры подборки (T-160.1): срезы, компании и вывод посчитал сборщик.
+        # На главной сравнивать не с чем, 18+ вне индекса — там их нет. Блок
+        # стоит только на канонической первой странице: с фильтром или
+        # сортировкой список уже не подборка целиком. Фраза вывода идёт и в
+        # description, поэтому цифры читаются на любой странице подборки.
+        numbers = None
+        if kind != "root" and category != ADULT_CATEGORY:
+            numbers = app.state.db.landing(platform or "", category or "", city_slug or "")
+        block = (tx.digest(numbers, build.built_at)
+                 if numbers and page.number == 1 and not filters.active else None)
+        words = page_texts(kind, page, build, numbers, platform=platform,
+                           category=category, category_name=category_name, city=city,
+                           filtered=filters.active)
+        crumbs = trail(kind, words["h1"], build, category=category,
+                       category_name=category_name, city=city)
 
         # Блок «Город» колонки фильтров (T-137). У YT городских страниц нет,
         # блока там тоже нет. Набор городов зависит от площадки: чип ведёт на
@@ -396,14 +434,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             city_rows = app.state.db.city_sections()
             cities = city_choices(city_rows, platform)
             if cities or city:
-                visible, rest = split_cities(cities, city)
+                visible, rest = split_cities(cities, city_slug)
                 city_filter = {
-                    "selected": city, "visible": visible, "rest": rest,
+                    "selected": city_slug, "visible": visible, "rest": rest,
                     "names": sorted(cities, key=alphabetical),
                     # Площадки выбранного города, у которых есть страница:
                     # чип площадки ниже порога молча снимал бы город.
                     "platforms": {r["platform"] for r in city_pages(city_rows)
-                                  if r["city_slug"] == city},
+                                  if r["city_slug"] == city_slug},
                 }
 
         # Организация и сайт — разметка корня, а не каждой страницы: на
@@ -413,16 +451,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         already = unchanged(request, marks)
         if already is not None:
             return already
-        response = render(request, "catalog.html", page=page, title=title, subtitle=subtitle,
+        response = render(request, "catalog.html", page=page, words=words, crumbs=crumbs,
                           base_url=base_url, section=section, filters=filters,
                           sorts=SORTS, sort_names=SORT_NAMES, build=build,
                           coverage_line=coverage, selected_category=selected_category,
                           counts=counts or {}, categories_visible=categories_visible,
                           categories_rest=categories_rest, built_at=build.built_at,
                           canonical_url=canonical_url, landings=landings,
-                          section_note=note, city_filter=city_filter,
-                          ld=jsonld.item_list(settings.site_origin, title, page.rows,
+                          digest=block, city_filter=city_filter,
+                          ld=jsonld.item_list(settings.site_origin, words["h1"], page.rows,
                                               offset=(page.number - 1) * settings.page_size),
+                          ld_crumbs=(jsonld.breadcrumbs(settings.site_origin, crumbs)
+                                     if crumbs else None),
                           ld_org=jsonld.organization(settings.site_origin) if root else None,
                           ld_site=jsonld.website(settings.site_origin) if root else None)
         response.headers.update(marks)
@@ -448,19 +488,169 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def category_url(slug: str, platform: str) -> str:
         return f"/category/{quote(slug, safe='')}/{platform}"
 
+    # Карта разделов на схему (T-160.1): схема после сборки не меняется, а
+    # нужна карта крошкам каждой подборки. Держим только боевую схему.
+    section_maps: dict[str, dict] = {}
+    section_maps_lock = threading.Lock()
+
+    def section_map(build=None) -> dict:
+        """Подборки карты разделов (`sitemap-sections.xml`) по порядку.
+
+        Один список у карты, у страницы «Все подборки» и у крошек (T-160.1):
+        ссылка с них ведёт только на адрес из карты. Каждая подборка —
+        `kind` (platform, category, pair, city_pair, city), `url`, `channels`
+        и ключ: `platform`, `slug`, `city`. Главная в список не входит, есть ли
+        она в карте — `root`. Тот же отбор повторяет сборщик, считая первые
+        страницы подборок: правка здесь — правка там (`_index_sections_sql`,
+        T-160). Страница «Все подборки» подборкой не считается.
+
+        Считается один раз на схему дампа: полные выборки `section` и
+        `city_section` на каждый ответ подборки крошкам не нужны.
+        """
+        schema = (build or app.state.db.build()).schema
+        with section_maps_lock:
+            known = section_maps.get(schema)
+        if known is not None:
+            return known
+        made = build_section_map()
+        # Пока карта считалась, боевая схема могла смениться ротацией: тогда
+        # карта уже не той схемы и в кэш под старым именем не идёт.
+        if app.state.db.build().schema == schema:
+            with section_maps_lock:
+                section_maps.clear()
+                section_maps[schema] = made
+        return made
+
+    def build_section_map() -> dict:
+        rows = app.state.db.sections()
+        root = any(r["platform"] == "" and r["category_slug"] == "" and r["channels"]
+                   for r in rows)
+        entries = []
+        for row in rows:
+            platform, slug, count = row["platform"], row["category_slug"], row["channels"]
+            # Пустой раздел в карту не идёт: приглашать краулера на пустую
+            # страницу незачем. Подборки 18+ тоже (T-160): они вне индекса.
+            if not count or slug == ADULT_CATEGORY:
+                continue
+            item = dict(platform=platform, slug=slug, city="", channels=count,
+                        name=row.get("category_name"))
+            if platform and not slug:
+                entries.append(dict(item, kind="platform", url=f"/{platform}"))
+            elif slug and not platform and count >= MIN_LANDING_CHANNELS:
+                entries.append(dict(item, kind="category",
+                                    url=f"/category/{quote(slug, safe='')}"))
+            elif slug and platform and count >= MIN_LANDING_CHANNELS:
+                entries.append(dict(item, kind="pair", url=category_url(slug, platform)))
+        # Города (T-134): только пары с собственной страницей.
+        city_rows = app.state.db.city_sections()
+        entries += [dict(kind="city_pair", url=city_url(r["city_slug"], r["platform"]),
+                         platform=r["platform"], slug="", city=r["city_slug"],
+                         channels=r["channels"], name=r["name"])
+                    for r in city_pages(city_rows)]
+        # Общая страница города (T-137), кроме городов с каналами на одной
+        # площадке: её список совпадает со страницей этой площадки.
+        entries += [dict(kind="city", url=city_url(c["slug"]), platform="", slug="",
+                         city=c["slug"], channels=c["channels"], name=c["name"])
+                    for c in sorted(city_totals(city_rows).values(), key=lambda c: c["slug"])
+                    if c["channels"] >= MIN_LANDING_CHANNELS and c["platforms"] > 1]
+        return dict(root=root, entries=entries, sections=rows, city_rows=city_rows)
+
+    def page_texts(kind: str, page: Page, build, numbers: dict | None, *,
+                   platform: str | None, category: str | None,
+                   category_name: str | None, city: dict | None,
+                   filtered: bool = False) -> dict:
+        """H1, title, строка под заголовком и description подборки (T-160.1, п. 6).
+
+        Число каналов — `page.total`, а на странице с фильтром или `?cat=` —
+        число подборки без фильтра, как на первой странице (решение по
+        умолчанию 41): «В базе 7 тг-каналов» на `/tg?cat=x` было бы неправдой.
+        Цифры площадок и подборки берутся из карты разделов на схему.
+        """
+        phrase = tx.first_phrase(numbers)
+        n = page.number
+        smap = section_map(build)
+        sections = {(r["platform"], r["category_slug"]): r["channels"]
+                    for r in smap["sections"]}
+        city_slug = city["city_slug"] if city else None
+        city_rows = [r for r in smap["city_rows"] if r["city_slug"] == city_slug]
+        if kind in ("platform", "category", "pair"):
+            whole = sections.get((platform or "", category or ""))
+        elif kind == "city_pair":
+            whole = next((r["channels"] for r in city_rows if r["platform"] == platform), None)
+        elif kind == "city":
+            whole = (city_totals(city_rows).get(city_slug) or {}).get("channels")
+        else:
+            whole = None
+        total = whole if filtered and whole is not None else page.total
+        if kind == "platform":
+            return tx.platform_texts(platform, total, build.built_at, n)
+        if kind == "category":
+            counts = {p: c for (p, slug), c in sections.items() if slug == category and p}
+            return tx.category_texts(category_name, total, counts, phrase, n)
+        if kind == "pair":
+            return tx.pair_texts(category, category_name, platform, total, phrase, n)
+        if kind == "city_pair":
+            return tx.city_pair_texts(city_title(platform, city["name_gen"]), platform,
+                                      city["name_gen"], total, phrase, n)
+        if kind == "city":
+            counts = {r["platform"]: r["channels"] for r in city_rows}
+            return tx.city_texts(city["name_gen"], total, counts, phrase, n)
+        subtitle = "Аудитория, охваты и реклама по данным открытых источников"
+        return dict(h1="Каталог каналов", title=f"Каталог каналов — {fmt.BRAND}",
+                    subtitle=subtitle, description=subtitle)
+
+    def trail(kind: str, h1: str, build, *, category: str | None,
+              category_name: str | None, city: dict | None) -> list:
+        """Крошки подборки (T-160.1, п. 6.7): от «Все подборки» до самой
+        страницы. Звено ведёт только на адрес из карты разделов (на схему, без
+        выборок на ответ); общей страницы города нет в карте — звена города
+        нет вовсе, тематики нет в карте (18+, тонкая) — звено текстом без
+        ссылки, в разметку оно не идёт. Город короче четырёх букв — «г. Уфа»:
+        звено короче четырёх знаков Яндекс выбрасывает (решение 40). У главной
+        крошек нет."""
+        if kind == "root":
+            return []
+        out = [(HUB_NAME, HUB_URL)]
+        if kind in ("pair", "city_pair"):
+            mapped = {e["url"] for e in section_map(build)["entries"]}
+            if kind == "pair":
+                url = f"/category/{quote(category, safe='')}"
+                out.append((category_name, url if url in mapped else None))
+            elif city_url(city["city_slug"]) in mapped:
+                out.append((city_crumb(city["name"]), city_url(city["city_slug"])))
+        if kind == "category":
+            out.append((category_name, None))
+        elif kind == "city":
+            out.append((city_crumb(city["name"]), None))
+        else:
+            out.append((h1, None))
+        return out
+
     # ── каталог и разделы ────────────────────────────────────────────────
     @app.get("/", response_class=HTMLResponse)
     def catalog(request: Request):
-        return catalog_page(
-            request, title="Каталог каналов",
-            subtitle="Аудитория, охваты и реклама по данным открытых источников",
-            base_url="/", counts=app.state.db.platform_counts())
+        return catalog_page(request, kind="root", base_url="/",
+                            counts=app.state.db.platform_counts())
+
+    def moved_category(request: Request, slug: str, tail: str = "") -> Response | None:
+        """301 со старого адреса склеенной тематики на основную (T-160.1).
+
+        Дубль после склейки в дампе не живёт, его пару с основной сборщик кладёт
+        в `category_alias`. Хвост адреса (площадка, `?page=`) едет как был.
+        """
+        main = app.state.db.category_main(slug)
+        if not main:
+            return None
+        target = f"/category/{quote(main, safe='')}{tail}"
+        if request.url.query:
+            target += f"?{request.url.query}"
+        return RedirectResponse(target, status_code=301)
 
     @app.get("/category/{slug}", response_class=HTMLResponse)
     def category(request: Request, slug: str):
         name = app.state.db.category_name(slug)
         if not name:
-            return not_found(request, "Такой категории нет")
+            return moved_category(request, slug) or not_found(request, "Такой категории нет")
         # Пара «площадка плюс тематика» несимметрична намеренно: живёт она
         # параметром внутри раздела площадки. Зеркальный параметр площадки на
         # адресе тематики дал бы одному списку два адреса.
@@ -475,9 +665,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Тонкая тематика (T-156) людям нужна, индексу нет. 18+ тоже (T-160).
         if not thick_category(slug) or slug == ADULT_CATEGORY:
             request.state.robots = FOLLOW_ONLY
-        return catalog_page(
-            request, title=name, subtitle=f"Каналы в категории «{name}»",
-            base_url=f"/category/{quote(slug)}", category=slug)
+        return catalog_page(request, kind="category", base_url=f"/category/{quote(slug)}",
+                            category=slug, category_name=name)
 
     # Посадочная «площадка + тематика» (T-83): «телеграм-каналы про финансы» —
     # тот самый низкочастотный запрос, ради которого затевалась витрина. До
@@ -493,7 +682,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return not_found(request, "Такой площадки нет")
         name = app.state.db.category_name(slug)
         if not name:
-            return not_found(request, "Такой категории нет")
+            return (moved_category(request, slug, f"/{platform}")
+                    or not_found(request, "Такой категории нет"))
         # Ниже порога собственной страницы у пары нет: тонкую страницу краулеру
         # показывать незачем, список остаётся доступен параметром в разделе.
         if (platform, slug) not in landing_pairs():
@@ -501,12 +691,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Подборка 18+ открывается людям, но в индекс не идёт (T-160).
         if slug == ADULT_CATEGORY:
             request.state.robots = FOLLOW_ONLY
-        site = PLATFORM_NAMES[platform]
-        return catalog_page(
-            request, title=f"{name} · {site}",
-            subtitle=f"Каналы {site} в категории «{name}»",
-            base_url=category_url(slug, platform), platform=platform, category=slug,
-            section=platform, landing=True)
+        return catalog_page(request, kind="pair", base_url=category_url(slug, platform),
+                            platform=platform, category=slug, category_name=name,
+                            section=platform, landing=True)
 
     # Страницы города (T-134): «телеграм-каналы Казани» и «группы Москвы» —
     # главный непокрытый спрос по Вордстату 23.09. Регистрируются до
@@ -523,12 +710,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 if r["platform"] == platform]
         if not rows:
             return not_found(request, "Такой подборки нет")
-        head, line = CITY_TEXTS[platform]
-        return catalog_page(
-            request, title=head.format(city["name_gen"]),
-            subtitle=line.format(city["name_gen"]),
-            base_url=city_url(slug, platform), platform=platform, section=platform,
-            city=slug, note_row=rows[0])
+        return catalog_page(request, kind="city_pair", base_url=city_url(slug, platform),
+                            platform=platform, section=platform, city=city)
 
     # Общая страница города (T-137): местные каналы tg, vk, max вместе. Порог
     # тот же, что у пары, но по всем трём площадкам; YT не в счёт, у него нет
@@ -540,12 +723,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return not_found(request, "Такого города нет")
         if app.state.db.city_local_count(slug, CITY_PLATFORMS) < MIN_LANDING_CHANNELS:
             return not_found(request, "Такой подборки нет")
-        gen = city["name_gen"]
-        return catalog_page(
-            request, title=f"Каналы и группы {gen}",
-            subtitle=(f"Местные каналы и группы {gen} в Telegram, ВКонтакте и MAX: "
-                      "подписчики, охваты и реклама"),
-            base_url=city_url(slug), city=slug)
+        return catalog_page(request, kind="city", base_url=city_url(slug), city=city)
 
     # Поиск города из колонки фильтров (T-137): форма GET без JS. Площадка и
     # тематика текущей страницы едут скрытыми полями и сохраняются. Ищется
@@ -569,8 +747,67 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                                for r in city_pages(rows))
         target = city_url(slug, platform if paged else None)
         if cat:
+            # Склеенный дубль тематики сразу основной (T-160.1), без второго 301.
+            cat = app.state.db.category_main(cat) or cat
             target += f"?cat={quote(cat, safe='')}"
         return RedirectResponse(target, status_code=301)
+
+    # ── «Все подборки» (T-160.1) ─────────────────────────────────────────
+    # Подборки были связаны только чипами колонки фильтров и картой сайта, а
+    # `/city` без запроса отвечает 404. Страница ведёт ровно на подборки карты
+    # разделов: тот же список, что у `sitemap-sections.xml`. Регистрируется до
+    # `/{platform}`, иначе адрес разобрался бы как раздел площадки.
+    @app.get(HUB_URL, response_class=HTMLResponse)
+    def podborki(request: Request):
+        build = app.state.db.build()
+        marks = freshness(build)
+        already = unchanged(request, marks)
+        if already is not None:
+            return already
+        sections = section_map(build)
+        entries = sections["entries"]
+        by_key = {(r["platform"], r["category_slug"]): r for r in sections["sections"]}
+        order = {p: i for i, p in enumerate(PLATFORMS)}
+
+        def chips(kind: str, field: str, value: str) -> list[dict]:
+            found = [e for e in entries if e["kind"] == kind and e[field] == value]
+            return sorted(found, key=lambda e: order.get(e["platform"], len(order)))
+
+        def biggest_first(item: dict) -> tuple:
+            return -item["channels"], (item["name"] or "").lower().replace("ё", "е")
+
+        platforms = sorted(
+            (dict(e, views_median=by_key[(e["platform"], "")]["views_median"],
+                  ads_share=by_key[(e["platform"], "")]["ads_share"])
+             for e in entries if e["kind"] == "platform"),
+            key=lambda e: order.get(e["platform"], len(order)))
+        topics = sorted(
+            (dict(e, views_median=by_key[("", e["slug"])]["views_median"],
+                  ads_share=by_key[("", e["slug"])]["ads_share"],
+                  pairs=chips("pair", "slug", e["slug"]))
+             for e in entries if e["kind"] == "category"),
+            key=biggest_first)
+        # Город в списке, если в карте есть его общая страница или пара. Имя
+        # ведёт на общую страницу, а без неё на единственную пару: город на
+        # одной площадке карта как копию пары не берёт (T-137).
+        totals = city_totals(sections["city_rows"])
+        cities = []
+        for slug in dict.fromkeys(e["city"] for e in entries if e["city"]):
+            general = next((e for e in entries if e["kind"] == "city" and e["city"] == slug),
+                           None)
+            pairs = chips("city_pair", "city", slug)
+            cities.append(dict(name=totals[slug]["name"], channels=totals[slug]["channels"],
+                               url=(general or pairs[0])["url"], pairs=pairs))
+        cities.sort(key=biggest_first)
+        hub = dict(
+            platforms=platforms, topics=topics, cities=cities, total=len(entries),
+            topic_pairs=sum(1 for e in entries if e["kind"] == "pair"),
+            city_pairs=sum(1 for e in entries if e["kind"] == "city_pair"),
+            pinned=HUB_PINNED)
+        response = render(request, "podborki.html", hub=hub, nav_on="podborki",
+                          built_at=build.built_at)
+        response.headers.update(marks)
+        return response
 
     # ── статика дизайн-системы ───────────────────────────────────────────
     # Регистрируется до `/{platform}`, иначе раздел-заглушка перехватит адрес.
@@ -658,31 +895,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # ответил бы 404.
     @app.get("/sitemap-sections.xml")
     def sitemap_sections(request: Request):
-        rows = app.state.db.sections()
-        # Пустой раздел в карту не идёт: приглашать краулера на пустую
-        # страницу незачем. Подборки 18+ тоже (T-160): они вне индекса.
-        # Тот же отбор повторяет сборщик, считая первые страницы подборок:
-        # правка здесь — правка там (`_index_sections_sql`, T-160).
-        urls = ["/"] if any(r["platform"] == "" and r["category_slug"] == ""
-                            and r["channels"] for r in rows) else []
-        for row in rows:
-            platform, slug, count = row["platform"], row["category_slug"], row["channels"]
-            if not count or slug == ADULT_CATEGORY:
-                continue
-            if platform and not slug:
-                urls.append(f"/{platform}")
-            elif slug and not platform and count >= MIN_LANDING_CHANNELS:
-                urls.append(f"/category/{quote(slug, safe='')}")
-            elif slug and platform and count >= MIN_LANDING_CHANNELS:
-                urls.append(category_url(slug, platform))
-        # Города (T-134): только пары с собственной страницей.
-        city_rows = app.state.db.city_sections()
-        urls += [city_url(r["city_slug"], r["platform"]) for r in city_pages(city_rows)]
-        # Общая страница города (T-137), кроме городов с каналами на одной
-        # площадке: её список совпадает со страницей этой площадки.
-        urls += [city_url(c["slug"]) for c in sorted(city_totals(city_rows).values(),
-                                                     key=lambda c: c["slug"])
-                 if c["channels"] >= MIN_LANDING_CHANNELS and c["platforms"] > 1]
+        # Подборки одним списком с «Все подборки» (T-160.1): ни одной ссылки
+        # оттуда вне карты. Сама она в карте второй, после главной; число
+        # подборок (`build_meta.index_sections`, T-160) её не считает.
+        sections = section_map()
+        urls = ["/"] if sections["root"] else []
+        if sections["entries"]:
+            urls.append(HUB_URL)
+        urls += [e["url"] for e in sections["entries"]]
         # `lastmod` у разделов нет (T-160): он был датой сборки у всех сразу и
         # каждое утро объявлял, что изменился весь сайт.
         xml = app.state.templates.get_template("sitemap_sections.xml").render(
@@ -857,10 +1077,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def platform_section(request: Request, platform: str):
         if platform not in PLATFORMS:
             return not_found(request)
-        name = PLATFORM_NAMES[platform]
-        return catalog_page(request, title=f"Каналы · {name}",
-                            subtitle=f"Все площадки {name} в базе",
-                            base_url=f"/{platform}", platform=platform, section=platform)
+        return catalog_page(request, kind="platform", base_url=f"/{platform}",
+                            platform=platform, section=platform)
 
     @app.get("/{platform}/{username}", response_class=HTMLResponse)
     def channel(request: Request, platform: str, username: str):

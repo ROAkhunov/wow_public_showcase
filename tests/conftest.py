@@ -13,6 +13,7 @@ import os
 import re
 import sys
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urlencode, urlparse
@@ -377,6 +378,53 @@ class Layer:
         row.update(kw)
         self._insert("channel_advertiser", row)
 
+    # ── T-160.1: цифры подборок и склеенные тематики ─────────────────────
+    # Ключ подборки как у `section`: пустая строка значит «все». Площадка
+    # ('tg', '', ''), тематика ('', slug, ''), пара ('tg', slug, ''),
+    # город × площадка ('tg', '', город), общая страница города ('', '', город).
+    def category_alias(self, slug: str, main_slug: str):
+        self._insert("category_alias", dict(slug=slug, main_slug=main_slug))
+
+    def landing_stats(self, platform: str = "", slug: str = "", city: str = "", **kw):
+        row = dict(platform=platform, category_slug=slug, city_slug=city,
+                   channels=30, ads_share=33.0, views_median=1_130, posts_median=12,
+                   growth_median=1.5, growing_share=60.0, growth_n=20,
+                   companies=12, ip_count=0, ip_channels=0, base="")
+        row.update(kw)
+        self._insert("landing_stats", row)
+
+    def landing_slice(self, kind: str, channel_ids: list[int], platform: str = "",
+                      slug: str = "", city: str = ""):
+        for rank, cid in enumerate(channel_ids, start=1):
+            self._insert("landing_slice", dict(platform=platform, category_slug=slug,
+                                               city_slug=city, kind=kind, rank=rank,
+                                               channel_id=cid))
+
+    def landing_advertiser(self, rank: int, label: str, channels: int, *,
+                           inn: str | None = None, placements: int | None = None,
+                           platform: str = "", slug: str = "", city: str = ""):
+        self._insert("landing_advertiser", dict(
+            platform=platform, category_slug=slug, city_slug=city, rank=rank, label=label,
+            inn=inn or f"{7700000000 + rank}", channels=channels,
+            placements=placements if placements is not None else channels * 2))
+
+    def landing_fact(self, rank: int, kind: str, direction: str | None = None, *,
+                     platform: str = "", slug: str = "", city: str = "", **kw):
+        row = dict(platform=platform, category_slug=slug, city_slug=city, rank=rank,
+                   kind=kind, direction=direction, value=None, base_value=None, band=None,
+                   band_n=None, variant=0, label=None, channel_id=None)
+        row.update(kw)
+        self._insert("landing_fact", row)
+
+    def drop(self, *tables: str):
+        """Схема, собранная до T-160.1: этих таблиц в ней нет."""
+        with self.conn.cursor() as cur:
+            for table in tables:
+                cur.execute(f'DROP TABLE "{self.schema}".{table}')
+
+    def drop_landing(self):
+        self.drop("landing_fact", "landing_advertiser", "landing_slice", "landing_stats")
+
     # ── указатель ────────────────────────────────────────────────────────
     def go_live(self, channels_total: int | None = None, *,
                 categories_covered: int | None = None, er_covered: int | None = None):
@@ -401,6 +449,139 @@ class Layer:
                 ON CONFLICT (schema_name) DO UPDATE SET is_live = TRUE
             """, (self.schema, NOW, total, cats, er))
         return self
+
+
+def seed_podborki(layer: Layer) -> Layer:
+    """Слой с подборками всех типов и цифрами T-160.1 (синтетика).
+
+    Тематики: «Авторский блог» (tg 25, vk 3, max 10), «Новости и СМИ» (tg 12,
+    без строки `landing_stats`), 18+ (tg 12). Города: Казань (tg 12, vk 3 —
+    общая страница и пара tg), Тбилиси (tg 10 — только пара), Лениногорск
+    (tg 9, vk 2, max 2 — общая страница без пар). Карта разделов:
+    `/`, `/podborki`, `/max`, `/tg`, `/vk`, две тематики, три пары, две
+    городские пары и две общие страницы города.
+    """
+    blog, news = "авторский-блог", "новости-и-сми"
+    # Колонки каналов, которые выводят срезы.
+    sliced = {
+        1: dict(growth_28d=Decimal("12.46"), subs_delta_28d=1_470),
+        2: dict(growth_28d=Decimal("5.4"), subs_delta_28d=32_000),
+        3: dict(growth_28d=Decimal("1.5"), subs_delta_28d=12),
+        4: dict(views_organic=22_200, subscribers=120_000),
+        5: dict(views_organic=778_000, subscribers=1_234_567),
+        131: dict(subs_delta_28d=1_200, subscribers=45_000),
+        132: dict(subs_delta_28d=800, subscribers=1_234_567),
+        133: dict(posts_30d=16, ad_share_30d=0, views_organic=None),
+    }
+    for i in range(1, 26):
+        layer.channel(i, "tg", f"blog_tg_{i}", **{
+            "subscribers": 200_000 - i * 1000, "display_name": f"Блог {i}",
+            **sliced.get(i, {})})
+        layer.category(i, "Авторский блог", blog)
+    for i in range(31, 34):
+        layer.channel(i, "vk", f"blog_vk_{i}", subscribers=50_000 - i)
+        layer.category(i, "Авторский блог", blog)
+    for i in range(131, 141):
+        layer.channel(i, "max", f"blog_max_{i}", **{
+            "subscribers": 40_000 - i, "display_name": f"Макс {i}", **sliced.get(i, {})})
+        layer.category(i, "Авторский блог", blog)
+    for i in range(41, 53):
+        layer.channel(i, "tg", f"news_tg_{i}", subscribers=90_000 - i)
+        layer.category(i, "Новости и СМИ", news)
+    for i in range(61, 73):
+        layer.channel(i, "tg", f"adult_tg_{i}", subscribers=80_000 - i)
+        layer.category(i, "18+", "18")
+
+    layer.city("kazan", "Казань", "Казани")
+    layer.city("tbilisi", "Тбилиси", "Тбилиси")
+    layer.city("leninogorsk", "Лениногорск", "Лениногорска")
+    local = dict(is_local=True)
+    for i in range(81, 93):
+        layer.channel(i, "tg", f"kazan_tg_{i}", subscribers=70_000 - i * 10,
+                      display_name=f"Казань {i}", city="Казань", city_slug="kazan", **local)
+    for i in range(93, 96):
+        layer.channel(i, "vk", f"kazan_vk_{i}", subscribers=9_000 - i,
+                      city="Казань", city_slug="kazan", **local)
+    for i in range(101, 111):
+        layer.channel(i, "tg", f"tbilisi_tg_{i}", subscribers=8_000 - i,
+                      city="Тбилиси", city_slug="tbilisi", **local)
+    for i, platform in [(n, "tg") for n in range(111, 120)] + [(120, "vk"), (121, "vk"),
+                                                               (122, "max"), (123, "max")]:
+        layer.channel(i, platform, f"lenin_{platform}_{i}", subscribers=3_000 - i,
+                      city="Лениногорск", city_slug="leninogorsk", **local)
+
+    layer.section("", "", channels=100, views_median=400, ads_share=12.0)
+    layer.section("tg", "", channels=80, views_median=379, ads_share=10.0)
+    layer.section("vk", "", channels=8, views_median=1_630, ads_share=38.0)
+    layer.section("max", "", channels=12, views_median=None, ads_share=84.0)
+    layer.section("", blog, name="Авторский блог", channels=38, views_median=1_250,
+                  ads_share=33.0)
+    layer.section("tg", blog, name="Авторский блог", channels=25, views_median=1_130,
+                  ads_share=33.0)
+    layer.section("vk", blog, name="Авторский блог", channels=3, views_median=900,
+                  ads_share=10.0)
+    layer.section("max", blog, name="Авторский блог", channels=10, ads_share=50.0)
+    layer.section("", news, name="Новости и СМИ", channels=12, views_median=657,
+                  ads_share=52.0)
+    layer.section("tg", news, name="Новости и СМИ", channels=12, views_median=657,
+                  ads_share=52.0)
+    layer.section("", "18", name="18+", channels=12)
+    layer.section("tg", "18", name="18+", channels=12)
+    layer.city_section("tg", "kazan", channels=12, views_median=700, ads_share=33.0)
+    layer.city_section("vk", "kazan", channels=3)
+    layer.city_section("tg", "tbilisi", channels=10)
+    layer.city_section("tg", "leninogorsk", channels=9)
+    layer.city_section("vk", "leninogorsk", channels=2)
+    layer.city_section("max", "leninogorsk", channels=2)
+
+    # Цифры T-160.1. Площадка: вывод из одного сравнения.
+    layer.landing_stats("tg", channels=80, base="")
+    layer.landing_fact(1, "views", "above", platform="tg", value=379, base_value=300,
+                       band="notable")
+    # MAX: срез «Больше всех прибавили» вместо охвата, «Меньше всего рекламы»
+    # без охвата, вывод — крупнейший канал.
+    layer.landing_stats("max", channels=12, base="", companies=0, ip_count=0)
+    layer.landing_slice("abs", [131, 132], platform="max")
+    layer.landing_slice("clean", [133], platform="max")
+    layer.landing_fact(1, "biggest", platform="max", value=45_000, base_value=12.5,
+                       channel_id=131)
+    layer.landing_fact(2, "adv", "none", platform="max")
+    # Тематика: без срезов и без компаний, только ИП.
+    layer.landing_stats("", blog, channels=38, base="", companies=0, ip_count=2,
+                        ip_channels=2)
+    layer.landing_fact(1, "posts", "below", slug=blog, value=Decimal("9.5"), base_value=14,
+                       band="notable")
+    layer.landing_fact(2, "adv", "ip_only", slug=blog)
+    # Пара tg: два среза из трёх, компании и хвост ИП, вывод из трёх фраз.
+    layer.landing_stats("tg", blog, channels=25, base="tg", companies=12, ip_count=3,
+                        ip_channels=2)
+    layer.landing_slice("growth", [1, 2, 3], platform="tg", slug=blog)
+    layer.landing_slice("reach", [4, 5], platform="tg", slug=blog)
+    layer.landing_advertiser(1, 'ООО "ЗЮКВАТЕСТ"', 41, platform="tg", slug=blog)
+    layer.landing_advertiser(2, 'АО "СЗ "ВЫХРЯПС"', 7, platform="tg", slug=blog)
+    layer.landing_fact(1, "ads", "above", platform="tg", slug=blog, value=33, base_value=10,
+                       band="x2", variant=0)
+    layer.landing_fact(2, "views", "above", platform="tg", slug=blog, value=1_130,
+                       base_value=379, band="x3", variant=1)
+    layer.landing_fact(3, "adv", "scattered", platform="tg", slug=blog, value=41,
+                       label='ООО "ЗЮКВАТЕСТ"')
+    # Пара MAX тоже в карте, но строки цифр у неё нет.
+    # Город × площадка меньше 20 каналов: срезов нет, вывод и одна компания.
+    layer.landing_stats("tg", city="kazan", channels=12, base="local:tg", companies=1)
+    layer.landing_advertiser(1, 'ООО "ГРЫМБОЛЬТ"', 3, platform="tg", city="kazan")
+    layer.landing_fact(1, "biggest", platform="tg", city="kazan", value=69_190,
+                       base_value=9.4, channel_id=81)
+    layer.landing_fact(2, "adv", "single", platform="tg", city="kazan", value=3,
+                       label='ООО "ГРЫМБОЛЬТ"')
+    # Общая страница города: сравнение роста с нулевой базой.
+    layer.landing_stats("", city="kazan", channels=15, base="local", companies=0)
+    layer.landing_fact(1, "growth", "below", city="kazan", value=Decimal("-0.5"),
+                       base_value=0)
+    # Строки, которых сборщик не пишет: витрина не показывает блок и по ним.
+    layer.landing_stats(channels=100)
+    layer.landing_stats("", "18", channels=12)
+    layer.landing_stats("tg", "18", channels=12)
+    return layer
 
 
 @pytest.fixture

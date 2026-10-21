@@ -13,7 +13,7 @@
   данные микроразметки, а не код.
 
   `toup` — блок с кнопкой и её скриптом, его наполняют `catalog.html`,
-  `channel.html`, `privacy.html`. `toup_self_target` непустой у страницы,
+  `channel.html`, `privacy.html`, `podborki.html`. `toup_self_target` непустой у страницы,
   которая ставит якорь `#to-top` сама (каталог — на выдачу): тогда шапка его
   не получает, элемент с этим `id` на странице один.
 #}
@@ -51,6 +51,7 @@
 {% if ld_org %}<script type="application/ld+json">{{ ld_org | tojson }}</script>{% endif %}
 {% if ld_site %}<script type="application/ld+json">{{ ld_site | tojson }}</script>{% endif %}
 {% if ld %}<script type="application/ld+json">{{ ld | tojson }}</script>{% endif %}
+{% if ld_crumbs %}<script type="application/ld+json">{{ ld_crumbs | tojson }}</script>{% endif %}
 </head>
 <body>
 
@@ -61,7 +62,10 @@
 <header class="hdr"{% if _toup.strip() and not _toup_self.strip() %} id="to-top" tabindex="-1"{% endif %}>
   <div class="inner">
     <a class="logo" href="/"><span class="logo-mark">F</span> Fomobase</a>
-    <nav class="nav"><a class="on" href="/">Каталог</a></nav>
+    {# «Подборки» после «Каталог» (T-160.1): выделена на «Все подборки», на
+       остальных страницах «Каталог», как раньше. #}
+    {% set nav_here = nav_on | default('catalog') %}
+    <nav class="nav"><a{% if nav_here == 'catalog' %} class="on"{% endif %} href="/">Каталог</a><a{% if nav_here == 'podborki' %} class="on"{% endif %} href="{{ hub_url }}">Подборки</a></nav>
   </div>
 </header>
 

@@ -39,9 +39,14 @@ def breadcrumbs(origin: str, trail: list[tuple[str, str | None]]) -> dict:
 
     Нарисованы крошки давно, но для робота это просто ссылки: цепочку он видит
     только разметкой.
+
+    Звено без адреса в середине цепочки (тематика 18+ вне карты разделов,
+    T-160.1) человеку видно текстом, а в разметку не идёт: Google требует
+    `item` у всех звеньев, кроме последнего. Позиции идут подряд.
     """
+    kept = [step for i, step in enumerate(trail) if step[1] or i == len(trail) - 1]
     items = []
-    for position, (name, path) in enumerate(trail, start=1):
+    for position, (name, path) in enumerate(kept, start=1):
         item = {"@type": "ListItem", "position": position, "name": name}
         if path:
             item["item"] = origin + path
