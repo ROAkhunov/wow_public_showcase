@@ -167,6 +167,25 @@ def test_biggest_channel_in_the_lead_is_a_link_to_its_card(podborki, client):
         "всего списка. Маркированной рекламы за полгода здесь не нашли.")
 
 
+def test_channel_name_is_trimmed_in_the_lead_description_and_slices(podborki, client,
+                                                                   layer):
+    """Пробел по краям имени канала не попадает ни во фразу «Крупнейший канал»
+    (абзац и description), ни в срез (живая страница 21.10)."""
+    with layer.conn.cursor() as cur:
+        cur.execute(f'UPDATE "{layer.schema}".channel SET display_name = %s WHERE id = 81',
+                    ("Казань 81 ",))
+        cur.execute(f'UPDATE "{layer.schema}".channel SET display_name = %s WHERE id = 4',
+                    (" Блог 4 ",))
+    html = client.get("/city/kazan/tg").text
+    phrase = (f"Крупнейший канал подборки Казань 81: 69{NB}190 подписчиков, это 9,4% "
+              "аудитории всего списка.")
+    assert '<a href="/tg/kazan_tg_81">Казань 81</a>:' in digest(html)
+    assert lead(html).startswith(phrase)
+    assert description(html).endswith(phrase)
+    block = digest(client.get(f"/category/{BLOG}/tg").text)
+    assert 'title="Блог 4">Блог 4</a>' in block
+
+
 def test_ip_only_lead_on_the_category_page(podborki, client):
     assert lead(client.get(f"/category/{BLOG}").text) == (
         "Пишут здесь заметно реже: медиана 9,5 поста в месяц против 14 по всем "
@@ -217,6 +236,25 @@ def test_max_shows_who_gained_most_instead_of_reach(podborki, client):
     assert f"1 Макс 131 +1{NB}200 45 тыс. подписчиков" in text, text
     assert "2 Макс 132 +800 1,2 млн подписчиков" in text, text
     assert "новых подписчиков за 28 дней" in block
+
+
+def slice_rows(block: str, name: str) -> list:
+    col = block.split(name, 1)[1].split("</ol>", 1)[0]
+    return [text_of(li) for li in re.findall(r"<li>(.*?)</li>", col, re.S)]
+
+
+def test_slice_without_subscribers_has_no_note(podborki, client, layer):
+    """Канал без числа подписчиков в срезах «охват» и «прибавили» идёт без
+    подписи, а не «— подписчиков» (живые страницы 21.10)."""
+    with layer.conn.cursor() as cur:
+        cur.execute(f'UPDATE "{layer.schema}".channel SET subscribers = NULL '
+                    "WHERE id IN (4, 132)")
+    reach = digest(client.get(f"/category/{BLOG}/tg").text)
+    assert slice_rows(reach, "Самый большой охват") == [
+        "1 Блог 4 22 тыс.", "2 Блог 5 778 тыс. 1,2 млн подписчиков"]
+    gained = digest(client.get("/max").text)
+    assert slice_rows(gained, "Больше всех прибавили") == [
+        f"1 Макс 131 +1{NB}200 45 тыс. подписчиков", "2 Макс 132 +800"]
 
 
 def test_clean_slice_values(podborki, client, layer):

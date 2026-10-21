@@ -492,7 +492,7 @@ def _fact_parts(fact: dict, stats: dict) -> list:
                 f"медиана за 28 дней {x} против {y}."]
 
     if kind == "biggest":
-        name = fact.get("ch_name")
+        name = _name(fact.get("ch_name"))
         if not name or v is None or b is None:
             return []
         s = number(v)
@@ -601,7 +601,15 @@ SLICES = (
 )
 
 
-def _subscribers(value) -> str:
+def _name(value) -> str:
+    """Имя канала во фразе и в срезе: без пробелов по краям."""
+    return (value or "").strip()
+
+
+def _subscribers(value) -> str | None:
+    """Подпись «N подписчиков»; без числа подписчиков подписи нет."""
+    if value is None:
+        return None
     shown = short(value)
     return f"{shown} {agree(shown, SUBSCRIBER)}"
 
@@ -623,7 +631,7 @@ def _slice_item(kind: str, row: dict) -> dict:
         if row.get("views_organic"):
             note += f", охват {short(row['views_organic'])}"
     return dict(href=f"/{row['platform']}/{row['username_lower']}",
-                name=row["display_name"] or row["username"], value=value, note=note,
+                name=_name(row["display_name"]) or row["username"], value=value, note=note,
                 up=kind in ("growth", "abs"))
 
 

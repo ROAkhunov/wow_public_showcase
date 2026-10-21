@@ -344,6 +344,19 @@ def test_biggest_in_the_block_links_the_channel_and_escapes_its_name():
     assert "<пёс>" not in html
 
 
+def test_biggest_name_is_trimmed_before_the_colon():
+    """Имя с пробелом в конце («Канал ») не даёт пробела перед двоеточием ни во
+    фразе, ни в ссылке, ни в description (живая страница 21.10)."""
+    stats = dict(STATS, base="tg")
+    row = fact("biggest", None, 45_000, 12.5, ch_name="Канал ", ch_platform="tg",
+               ch_username_lower="kanal")
+    phrase = (f"Крупнейший канал подборки Канал: 45{NB}000 подписчиков, это 13% "
+              "аудитории всего списка.")
+    assert tx.fact_text(row, stats) == phrase
+    assert '<a href="/tg/kanal">Канал</a>: 45' in str(tx.fact_html(row, stats))
+    assert tx.first_phrase({"facts": [row], "stats": stats}) == phrase
+
+
 # ── title длиннее 60 (п. 6.2, решение по умолчанию 39) ───────────────────────
 
 def test_title_after_all_replacements_is_cut_at_a_word_to_sixty():
