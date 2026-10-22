@@ -1,9 +1,16 @@
 {% extends "base.html" %}
-{% import "_sites_nav.html" as nav %}
 
-{# Заголовок собирается в одном месте и держится в 70 символах: площадка и
-   `@имя` в нём есть с T-83 — запрос человек набирает как «durov телеграм
-   статистика». #}
+{# Карточка канала, вид M2 (T-146). Одна разметка на все карточки; авторский
+   блог (тематика «Авторский блог») отличается плашкой, второй строкой шапки,
+   «О чём блог» и словом «блог» в панели «Чем выделяется».
+
+   Шаблон ничего не считает: место, вывод, заходы рекламодателей, посты в
+   неделю и подписчики автора — колонки слоя, слова к ним подбирает
+   `app/card.py`. Здесь только печать.
+
+   Заголовок страницы собирается в одном месте и держится в 70 символах:
+   площадка и `@имя` в нём есть с T-83 — запрос человек набирает как
+   «durov телеграм статистика». #}
 {% block title %}{{ page_title }}{% endblock %}
 {% block description %}{{ platform_names[c.platform] }} {{ c.username }}: {{ c.subscribers | num }} подписчиков, охват {{ c.views_organic | num }}, реклама и публикации за месяц.{% endblock %}
 {# Адрес страницы один и тот же независимо от того, каким регистром пришёл
@@ -13,214 +20,140 @@
 {% block og_type %}profile{% endblock %}
 {% block footer_updated %}{% endblock %}
 
-{# Кнопка «Наверх» (T-100). Карточка длинная — блок площадок, метрики,
-   рекламодатели и лента, — а управления выдачей на ней нет: цель кнопки здесь
-   начало документа (шапка), `id` ставит `base.html`. #}
+{# Кнопка «Наверх» (T-100): карточка длинная, управления выдачей на ней нет. #}
 {% block toup %}{% include "_to_top.html" %}{% endblock %}
 
 {% block body %}
-{# Адрес возврата для «Сообщить» — та страница ленты, с которой человек ушёл,
-   вместе с номером страницы и якорем. На первой странице якорь `#feed`
-   (секция целиком: цель есть и у канала без публикаций). Со страницы N>1
-   лента накопительная (T-108), и `#feed` вернул бы к заголовку — якорь ведёт
-   на первый пост N-го десятка, тот же, что клеит «Ещё». `posts=1` в адресе не
-   бывает: на первой странице параметра нет вовсе, а `?posts=1` уводит
-   редиректом на голый адрес. #}
-{% set back_anchor = 'post-' ~ ((feed_page - 1) * 10 + 1) if feed_page > 1 else 'feed' %}
+{# Адрес возврата для «Сообщить» — та страница ленты, с которой человек ушёл.
+   На первой странице якорь `#feed` (секция целиком: цель есть и у канала без
+   публикаций), со второй — первый новый пост этой страницы, тот же, на
+   который вела кнопка (T-146: на второй это четвёртый пост). #}
+{% set back_anchor = 'post-' ~ page_feed if page_feed else 'feed' %}
 {% set back_url = request.url.path ~ ('?posts=' ~ feed_page if feed_page > 1 else '') ~ '#' ~ back_anchor %}
-{# Заметная дорога назад с карточки. Крошки ниже набраны самым мелким кеглем
-   страницы, и единственным выходом с неё не читаются, поэтому над ними стоит
-   кнопка обычного кегля. Она вне `.channel-layout`: в правой колонке ниже
-   860 пикселей та встаёт под основную, и дорога назад оказалась бы под всей
-   лентой, то есть пропала бы ровно на телефоне.
-
-   Ведёт на ту выдачу, откуда человек пришёл, с её страницей и фильтрами.
-   С T-154 каталог ссылается на карточку чистым адресом, и выдачу находит
-   браузер: скрипт `_back_link.html` берёт referrer, если это выдача нашего
-   сайта, иначе последнюю выдачу этой вкладки из `sessionStorage`. Сервер
-   ставит в `href` только `?back=` старых адресов (их скрипт не перебивает) или
-   корень; кнопка с пустым `back` помечена `data-back-auto`, и только её
-   скрипт трогает. Без JS и при прямом заходе из поиска кнопка ведёт в корень.
-   Своей площадки она не подставляет: раздел `/tg` это тот же фильтр, которого
-   человек не ставил.
-
-   Подпись на телефоне прячется, остаётся стрелка: `aria-label` держит смысл
-   для читалки, поэтому текст кнопки для неё не единственный источник. #}
+{% set name = c.display_name or c.username %}
+{% set about = c.description | strip_ad_contacts | clip(400) %}
+{# Дорога назад над крошками (T-96, T-154): ведёт на ту выдачу, откуда человек
+   пришёл; без JS и при прямом заходе из поиска — в корень. #}
 <div class="back-link">
   <a class="btn btn--ghost" href="{{ back or '/' }}"{% if not back %} data-back-auto{% endif %} aria-label="В каталог"><span aria-hidden="true">←</span><span class="back-word">В каталог</span></a>
 </div>
 {% with role = 'card' %}{% include "_back_link.html" %}{% endwith %}
-{# Крошки стоят над обеими колонками: они про страницу, а не про её левую часть.
-   Пока они лежали внутри колонки, белая карточка канала уезжала вниз на их
-   высоту, и правая колонка выглядела поднятой над основной (T-68.3). #}
 <nav class="breadcrumbs">
   <a href="/">Каталог</a> · <a href="/{{ c.platform }}">{{ platform_names[c.platform] }}</a> ·
-  {{ c.display_name or c.username }}
+  {{ name }}
 </nav>
+
+<h1 class="card-title">{{ name }}: <span class="dim">{{ heading }}</span></h1>
+
+{# Площадки автора — вкладками, по одной на канал семьи (T-146, отменяет
+   полные блоки соседей решения 27.07). Каждая ведёт на страницу своего
+   канала; текущая выделена и ссылкой не сделана. #}
+{% if family | length > 1 %}
+<nav class="card-tabs" aria-label="Площадки автора">
+  {% for s in family %}
+  {% set inner %}<span class="plat plat--{{ s.platform }}">{{ platform_codes[s.platform] }}</span>{{ (s.display_name or s.username) | clip(28) }} <span class="n">{{ tx.short(s.subscribers) if s.subscribers is not none else '' }}</span>{% endset %}
+  {% if s.id == c.id %}<span class="card-tab on" aria-current="page">{{ inner }}</span>
+  {% else %}<a class="card-tab" href="/{{ s.platform }}/{{ s.username_lower }}">{{ inner }}</a>{% endif %}
+  {% endfor %}
+</nav>
+{% endif %}
+
+<section class="card{% if groups_below %} card--groups-below{% endif %}" id="ch-{{ c.id }}">
+  <div class="card-photo">
+    {% if c.avatar_file %}
+    <img src="{{ settings.avatar_base }}/{{ c.avatar_file }}" alt="Аватар канала {{ name }}" width="300" height="300">
+    {% else %}<div class="card-ph">{{ name[:2] | upper }}</div>{% endif %}
+    {% if author or city_plaque %}
+    <div class="card-plaques">
+      {% if author %}<span class="card-plaque card-plaque--accent">Авторский блог</span>{% endif %}
+      {% if city_plaque %}<span class="card-plaque">{{ city_plaque }}</span>{% endif %}
+    </div>
+    {% endif %}
+  </div>
+  <div class="card-info">
+    <div class="card-name"><span class="plat plat--lg plat--{{ c.platform }}">{{ platform_codes[c.platform] }}</span><span class="card-name-t">{{ name }}</span>
+      {%- if c.url %}<a class="btn btn--ghost card-open" href="{{ c.url }}" rel="nofollow noopener" target="_blank">Открыть канал</a>{% endif %}</div>
+    <div class="card-meta">
+      {% if author %}Авторский блог · {% endif %}{{ platform_names[c.platform] }} · {{ c.username }}
+      {%- if runs %}<br>Автор ведёт {{ runs.platforms }}{% if runs.total %} · всего <b>{{ runs.total }}</b> {{ runs.word }}{% endif %}{% endif %}
+    </div>
+    {# Тематики и город одной строкой вместе с местом канала в подборке
+       (PO 22.10): отдельных блоков чипов «Тематики» и «Город» больше нет. #}
+    {% if topics %}
+    <div class="card-cats">
+      {%- for t in topics %}
+      <a href="{{ t.url }}">{{ t.name }}{% if t.rank %} <span class="card-rank">№&nbsp;{{ t.rank }} из {{ t.total }}</span>{% endif %}</a>
+      {%- if not loop.last %}<span class="card-sep"> · </span>{% endif %}
+      {%- endfor %}
+    </div>
+    {% endif %}
+    {# Описание у обычного канала — здесь, три строки; у авторского — ниже,
+       цитатой «О чём блог». Контакты «по рекламе» сняты фильтром до обрезки
+       (T-120, T-124). #}
+    {% if about and not author %}<p class="card-desc">{{ about }}</p>{% endif %}
+  </div>
+  {# Плитки группами: справа от аватарки под именем, а где три группы рядом
+     не помещаются — на всю ширину блока под аватаркой (components.css). #}
+  {% if groups %}
+  <div class="card-groups">
+    {% for g in groups %}
+    <section class="card-group" style="flex-grow: {{ g.tiles | length }}">
+      <span class="ds-label">{{ g.title }}</span>
+      <div class="card-group-row">
+        {%- for t in g.tiles %}
+        <div class="card-tile"><span class="v{% if t.cls %} {{ t.cls }}{% endif %}">{{ t.value }}</span><span class="l">{{ t.label }}</span>
+          {%- if t.sub %}<span class="s adv">{{ t.sub }}</span>{% endif %}</div>
+        {%- endfor %}
+      </div>
+      {% if g.title == 'Аудитория' and chart %}
+      <svg class="card-spark" viewBox="26 30 848 66" preserveAspectRatio="none" role="img"
+           aria-label="Подписчики с {{ chart.first_date | date_ru }} по {{ chart.last_date | date_ru }}: от {{ chart.minimum | num }} до {{ chart.maximum | num }}">
+        <path d="{{ chart.area }}" fill="rgba(13,110,99,.14)"></path>
+        <path d="{{ chart.line }}" fill="none" stroke="#0d6e63" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"></path>
+      </svg>
+      <span class="card-spark-cap">с {{ chart.first_date | date_ru }}</span>
+      {% endif %}
+    </section>
+    {% endfor %}
+  </div>
+  {% endif %}
+</section>
 
 <div class="channel-layout">
 <div class="channel-main">
-{% if c.siblings %}
-{# Оглавление площадок для узкого экрана. На десктопе оно живёт группой в правой
-   колонке и здесь скрыто — см. `_sites_nav.html`. Якоря те же `#ch-<id>`: табов
-   не появляется, блоки ниже краулер видит целиком (решение PO 27.07). #}
-<div class="switch sites-nav-mobile">
-  <span class="ds-label">Площадки автора в нашей базе</span>
-  {{ nav.sites_nav(family, c, platform_codes) }}
-</div>
+
+{# «О чём блог» — только у авторского и только с описанием: те же фильтры,
+   текст как есть, в первое лицо не переводится. #}
+{% if author and about %}
+<section class="card-about">
+  <span class="ds-label">О чём блог</span>
+  <blockquote>{{ about }}</blockquote>
+  <div class="card-sign">
+    {% if c.avatar_file %}<img src="{{ settings.avatar_base }}/{{ c.avatar_file }}" alt="" width="40" height="40">{% else %}<span class="card-ph"></span>{% endif %}
+    <span><b>{{ name }}</b>автор блога, из описания канала</span>
+  </div>
+</section>
 {% endif %}
 
-{% for ch in family %}
-{% set own = ch.id == c.id %}
-<section class="ch-block" id="ch-{{ ch.id }}">
-{% if not own %}
-  <div class="ds-label sep">Ещё одна площадка автора · {{ platform_names[ch.platform] }}</div>
+{% if conclusion or returns %}
+<section class="panel card-strong">
+  <span class="ds-label">Чем выделяется {{ 'блог' if author else 'канал' }}</span>
+  {% if conclusion %}<p class="card-conclusion">{{ conclusion | join(' ') }}</p>{% endif %}
+  {% if returns %}
+  <p class="card-returning"><span class="r-lead">Рекламодатели возвращаются {{ returns.where }}:</span>
+    {% for x in returns.shown -%}
+    {%- if not loop.first %}{% if loop.last and not returns.more %} и {% else %}, {% endif %}{% endif -%}
+    <span class="r-name">{{ x.name }}</span> <span class="r-n">{% if loop.first %}приходил {% endif %}{{ x.visits }}&nbsp;{{ x.times }}</span>
+    {%- endfor %}
+    {%- if returns.more %} и&nbsp;ещё {{ returns.more }}&nbsp;{{ returns.more_word }}{% endif %} {{ returns.period }}</p>
+  {% endif %}
+</section>
 {% endif %}
 
-<div class="head">
-  <div class="top">
-    {% if ch.avatar_file %}
-      {# Осмысленный alt только у главной аватарки: она и есть предмет
-         страницы. У остальных он пустой намеренно — иконка рядом с именем,
-         которое стоит тут же текстом, читалке не нужна. #}
-      <img class="ava ava--lg" src="{{ settings.avatar_base }}/{{ ch.avatar_file }}"
-           alt="{% if own %}Аватар канала {{ ch.display_name or ch.username }}{% endif %}"
-           width="72" height="72">
-    {% else %}
-      <div class="ava ava--lg">{{ (ch.display_name or ch.username)[:2] | upper }}</div>
-    {% endif %}
-    <div class="who">
-      <div class="title">
-        <span class="plat plat--lg plat--{{ ch.platform }}">{{ platform_codes[ch.platform] }}</span>
-        {% if own %}<h1>{{ ch.display_name or ch.username }}</h1>
-        {% else %}<h2>{{ ch.display_name or ch.username }}</h2>{% endif %}
-      </div>
-      <div class="sub">{{ platform_names[ch.platform] }} · {{ ch.username }}</div>
-    </div>
-
-    {# Описание автора — в шапке, под подписью, прямым ребёнком `.top` (T-124).
-       T-120 уносила его в конец `.head`: в нём у половины телеграм-каналов
-       лежал контакт «по рекламе @…» выше нашей кнопки. Контакт снял фильтр
-       (`strip_ad_contacts`), а не место, и описание вернулось наверх, к
-       картинке. В слое описание остаётся как есть, вырезка всегда до `clip`,
-       условие показа — по результату фильтра: опустевшее описание пустой
-       строки в шапке не оставляет.
-
-       Рядом с аватаром помещается ровно одна строка, поэтому длинное описание
-       свёрнуто в `<details>` с многоточием и подсказкой «ещё». Порог один и
-       телефонный: на 390 px в строку рядом с аватаром ложится 30-35 символов,
-       взято 28. Считается он по клипнутому тексту, то есть по тому, что
-       выводится: `clip` схлопывает пробелы и переносы, и сырая длина из базы
-       с этой не совпадает. #}
-    {% set desc = ch.description | strip_ad_contacts %}
-    {% if desc %}
-    {% set shown = desc | clip(400) %}
-    {% if shown | length > 28 %}
-    <details class="desc"><summary><span class="desc-text">{{ shown }}</span></summary></details>
-    {% else %}
-    <p class="desc">{{ shown }}</p>
-    {% endif %}
-    {% endif %}
-  </div>
-
-  {# Выход в WOWBlogger — первое действие карточки, у основного канала и у
-     соседей одинаково (T-118). До этого у основного канала кнопка в шапке не
-     ставилась (T-66, «не задваивается»), и на телефоне единственный выход жил
-     в правой колонке, то есть последним блоком страницы. Трафик в WOWBlogger
-     стал главной целью витрины (решение PO 21.09), и акцент переехал сюда, а
-     «Открыть канал» ушла в призрачные: она уводит на площадку, не к нам.
-
-     Адрес собирается из слага, который приехал колонкой слоя. Слага нет —
-     кнопки нет: вести в никуда хуже, чем не вести. Подстрочник — тот же
-     крючок, что в строке каталога (`reach_promise`), одна цифра на все места. #}
-  <div class="actions">
-    {% if ch.wowblogger_slug %}
-    {% set promise = ch | reach_promise %}
-    {# Без подстрочника надпись одна, и колонка «слева» прижимала бы её к краю
-       кнопки: модификатор центрирует, высота 44 px остаётся (T-121). #}
-    <a class="btn btn--primary order-btn{% if not promise %} order-btn--solo{% endif %}"
-       href="{{ wow_url(ch.wowblogger_slug, 'card', ch.blogger_id) }}"
-       rel="nofollow noopener" target="_blank"><span>Заказать рекламу</span>
-      {%- if promise %}<span class="order-sub">{{ promise.sub }}</span>{% endif %}</a>
-    {% endif %}
-    {% if ch.url %}
-    <a class="btn btn--ghost" href="{{ ch.url }}" rel="nofollow noopener" target="_blank">Открыть канал</a>
-    {% endif %}
-    {% if not own %}
-    <a class="btn btn--ghost" href="/{{ ch.platform }}/{{ ch.username_lower }}">Страница канала →</a>
-    {% endif %}
-  </div>
-
-  {# Каждая плитка — колонка публичного слоя. Метрики, которой нет, на странице
-     тоже нет: прочерк на большинстве страниц это тонкая страница, ради
-     избавления от которых мы отсекали пустые каналы. #}
-  <div class="m-tiles">
-    {% if ch.subscribers is not none %}
-    <div class="m"><span class="ds-label">Подписчиков</span><span class="ds-value">{{ ch.subscribers | num }}</span></div>
-    {% endif %}
-    {% if ch.views_organic is not none %}
-    <div class="m"><span class="ds-label">Охват поста</span><span class="ds-value">{{ ch.views_organic | num }}</span></div>
-    {% endif %}
-    {% if ch.coverage_ratio is not none %}
-    <div class="m"><span class="ds-label">Коэффициент охвата</span><span class="ds-value">{{ ch.coverage_ratio | pct }}</span></div>
-    {% endif %}
-    {# ER не вырезан, а погашен порогом покрытия: заполнен у 37 каналов из
-       140 015. Починят расчёт в коллекторе — плитка вернётся сама. #}
-    {% if build.show_er and ch.er_percent is not none %}
-    <div class="m"><span class="ds-label">ER</span><span class="ds-value">{{ ch.er_percent | pct }}</span></div>
-    {% endif %}
-    <div class="m"><span class="ds-label">Постов за месяц</span>
-      <span class="ds-value">{{ ch.posts_30d | num }}</span>
-      {% if ch.last_post_at %}<span class="sub">последний {{ ch.last_post_at | date_ru }}</span>{% endif %}</div>
-    {% if ch.ad_share_30d is not none %}
-    <div class="m"><span class="ds-label">Рекламных постов</span>
-      <span class="ds-value">{{ ch.ads_30d | num }}</span>
-      <span class="sub adv">{{ ch.ad_share_30d | pct }} ленты</span></div>
-    {% endif %}
-    {% if ch.views_ad is not none %}
-    <div class="m"><span class="ds-label">Охват рекламного поста</span>
-      <span class="ds-value">{{ ch.views_ad | num }}</span>
-      <span class="sub">обычный {{ ch.views_organic | num }}</span></div>
-    {% endif %}
-    {% if ch.growth_90d is not none %}
-    <div class="m"><span class="ds-label">Прирост аудитории</span>
-      <span class="ds-value {{ 'up' if ch.growth_90d >= 0 else 'down' }}">{{ ch.growth_90d | signed }}</span>
-      <span class="sub">за 90 дней</span></div>
-    {% endif %}
-  </div>
-
-  {% if ch.categories %}
-  <div class="sites">
-    <span class="ds-label">Тематики</span>
-    <div class="sites-list">
-      {% for cat in ch.categories %}
-        <a class="chip" href="/category/{{ cat.category_slug | urlencode }}">{{ cat.category_name }}</a>
-      {% endfor %}
-    </div>
-  </div>
-  {% endif %}
-
-  {# Страница города (T-134): у местного канала, чья пара «площадка + город»
-     проходит порог. Адрес и текст собирает сервис, шаблон только печатает. #}
-  {% set city_link = city_links.get(ch.id) %}
-  {% if city_link %}
-  <div class="sites">
-    <span class="ds-label">Город</span>
-    <div class="sites-list">
-      <a class="chip" href="{{ city_link[0] }}">{{ city_link[1] }}</a>
-    </div>
-  </div>
-  {% endif %}
-</div>
-
-{# Панель заказа для телефона (T-121): та же панель, что в правой колонке, но
-   размечена второй раз сразу под метриками основного канала. Под 860 px aside
-   идёт по порядку разметки, и панель оказывалась последним блоком страницы
-   (замер T-117: 4,2 экрана из 4,9). Приём тот же, что у «Площадок автора»:
-   две разметки, каждая скрыта на чужой ширине. Класс свой, не `.group
-   .invite-panel`: та заточена под `.side` отрицательными полями и радиусом
-   только сверху. Слага нет — копии нет, как и оригинала. #}
-{% if own and c.wowblogger_slug %}
+{# Панель заказа для телефона (T-121): та же, что в правой колонке, сразу
+   после «Чем выделяется». В первом блоке кнопки заказа нет ни на какой ширине
+   (PO 22.10, отменяет T-118 в этой части). Слага нет — панели нет. #}
+{% if c.wowblogger_slug %}
 {% set promise = c | reach_promise %}
 <div class="invite-mobile">
   {% if promise %}
@@ -233,30 +166,16 @@
 </div>
 {% endif %}
 
-{% set chart = charts[ch.id] %}
-{% if chart %}
-{# Меньше трёх точек — блока нет вовсе: пустой график хуже отсутствующего. #}
 <section class="panel">
-  <h2>Динамика подписчиков</h2>
-  <svg class="chart" viewBox="0 0 900 150" preserveAspectRatio="none" role="img"
-       aria-label="График подписчиков с {{ chart.first_date | date_ru }} по {{ chart.last_date | date_ru }}">
-    <path d="{{ chart.area }}" fill="rgba(13,110,99,.14)"></path>
-    <path d="{{ chart.line }}" fill="none" stroke="#0d6e63" stroke-width="2.2" stroke-linejoin="round"></path>
-  </svg>
-  <p class="sub">с {{ chart.first_date | date_ru }} по {{ chart.last_date | date_ru }} ·
-     минимум {{ chart.minimum | num }} · максимум {{ chart.maximum | num }}</p>
-</section>
-{% endif %}
-
-<section class="panel">
-  {% set win = ch.adv_window_days %}
+  {% set win = c.adv_window_days %}
   <h2>Кто рекламировался {% if not win or win == 180 %}за полгода{% else %}за {{ win | num }} {{ plural(win, 'день', 'дня', 'дней') }}{% endif %}</h2>
-  {% if ch.advertisers %}
-  {% for a in ch.advertisers %}
+  {% if c.advertisers %}
+  {% for a in c.advertisers %}
   <div class="adv-line">
     <b>{{ a.label }}</b>
     {% if a.inn %}· ИНН {{ a.inn }}{% endif %}
     {% if a.ogrn %}· {{ 'ОГРНИП' if a.entity_type == 'fl' else 'ОГРН' }} {{ a.ogrn }}{% endif %}
+    {% if a.returned %}· <span class="adv-ret">{{ a.returned }}</span>{% endif %}
     {% if a.last_placed_at %}· последний пост {{ a.last_placed_at | date_ru }}{% endif %}
   </div>
   {% endfor %}
@@ -266,12 +185,12 @@
   {% endif %}
 </section>
 
-<section class="panel"{% if own %} id="feed"{% endif %}>
+<section class="panel" id="feed">
   <h2>Публикации</h2>
-  {% if ch.posts %}
+  {% if c.posts %}
   <div class="feed">
-    {% for p in ch.posts %}
-    <article class="post{% if p.is_ad %} post--ad{% endif %}"{% if own %} id="post-{{ p.n }}" tabindex="-1"{% endif %}>
+    {% for p in c.posts %}
+    <article class="post{% if p.is_ad %} post--ad{% endif %}" id="post-{{ p.n }}" tabindex="-1">
       <div class="post-head">
         <span class="post-date">{{ p.posted_at | date_ru }}</span>
         {% if p.is_ad %}<span class="flag">Реклама</span>{% endif %}
@@ -286,35 +205,24 @@
     </article>
     {% endfor %}
   </div>
-  {# «Ещё» — переход на следующий адрес, а не подгрузка: клиентского JS на сайте
-     нет. Лента накопительная (T-108), и якорь ведёт не на секцию, а на первую
-     новую карточку: иначе после перезагрузки страницы новые десять постов под
-     заголовком выглядят как те же старые. У соседа «Ещё» ведёт на его
-     собственную страницу: адрес у него уже есть, новые плодить незачем.
-     Своё «Ещё» — кнопка GET-формы, а не ссылка (T-155): по `?posts=N` ходил
-     Google и упирался в `Disallow`. Якорь лежит в `action`: GET-отправка
-     заменяет только строку запроса, и адрес выходит прежний `?posts=N#post-M`. #}
-  {% if own and feed_page < c.feed_pages %}
-    <form class="form-link" method="get" action="/{{ ch.platform }}/{{ ch.username_lower }}#post-{{ feed_page * 10 + 1 }}">
+  {# Дальше — переход на следующий адрес, а не подгрузка: клиентского JS на
+     сайте нет. Кнопка GET-формы, а не ссылка (T-155): по `?posts=N` ходил
+     Google и упирался в `Disallow`. Якорь в `action` ведёт на первый новый
+     пост: GET-отправка заменяет только строку запроса. С первой страницы —
+     «Все публикации за месяц» на четвёртый пост, дальше «Ещё» по десятку. #}
+  {% if more_feed %}
+    <form class="form-link" method="get" action="/{{ c.platform }}/{{ c.username_lower }}#post-{{ more_feed }}">
       <input type="hidden" name="posts" value="{{ feed_page + 1 }}">
-      <button class="btn btn--ghost more" type="submit">Ещё</button>
+      <button class="btn btn--ghost more" type="submit">{% if feed_page == 1 %}Все публикации за месяц ({{ c.feed_total | num }}){% else %}Ещё{% endif %}</button>
     </form>
-  {% elif not own %}
-    <a class="btn btn--ghost more"
-       href="/{{ ch.platform }}/{{ ch.username_lower }}">Все публикации канала</a>
   {% endif %}
   {% else %}
   <p class="none">Постов нет: за последний месяц канал ничего не публиковал.</p>
   {% endif %}
 </section>
-</section>
-{% endfor %}
 
 {% if similar %}
-{# Похожие каналы (T-83). До этого блока карточка была тупиком: 143 тысячи
-   страниц связаны только «вверх», крошками и тематиками, и вес с посадочных
-   до них не доходил, а краулер добирался перебором 2 700 страниц пагинации.
-   Ссылки обычные, без `nofollow`: они и есть дорога вглубь. #}
+{# Похожие каналы (T-83): дорога вглубь каталога, ссылки без `nofollow`. #}
 <section class="panel similar">
   <h2>Похожие каналы</h2>
   <div class="sites-list">
@@ -327,15 +235,10 @@
 {% endif %}
 </div>
 
-{# Правая колонка — только у основного канала, ширина как у колонки фильтров
-   каталога. У соседних площадок её нет: она про канал, на который пришли
-   (T-66, разбор скриншотов PO 23.08). #}
+{# Правая колонка: панель заказа (T-97), «Нашли неточность?», дата обновления.
+   Нет слага — панели заказа нет (T-66). Структурно это `.group`: под 860 px
+   на первой группе панели держится правило про лишнюю линию поверху. #}
 <aside class="side channel-side">
-  {# Приглашение к размещению (T-97). Нет слага — блока нет вовсе (T-66). Есть
-     слаг, но обещать нечего — панель остаётся тёмной и на том же месте, в ней
-     заголовок и кнопка: пропадать ей нельзя, это единственная дорога наружу с
-     карточки. Структурно это по-прежнему `.group`: под 860 px на первой группе
-     панели держится правило про лишнюю линию поверху. #}
   {% if c.wowblogger_slug %}
   {% set promise = c | reach_promise %}
   <div class="group invite-panel">
@@ -348,21 +251,11 @@
        rel="nofollow noopener" target="_blank">Заказать рекламу →</a>
   </div>
   {% endif %}
-  {% if c.siblings %}
-  {# Площадки автора — группа панели, а не отдельная карточка: правая колонка
-     это одна панель с разделителями. На узком экране группа скрыта, список
-     стоит наверху основной колонки (T-68.3). #}
-  <div class="group sites-nav-desktop">
-    <b>Площадки автора</b>
-    {{ nav.sites_nav(family, c, platform_codes) }}
-  </div>
-  {% endif %}
   <div class="group">
     <b>Нашли неточность?</b>
     <p class="sub">Подписчики, охваты или рекламодатели указаны неверно, напишите, поправим.</p>
     {# Кнопка GET-формы, а не ссылка (T-155): адрес `/report?…` закрыт в
-       robots, и ссылка на него только копила «Заблокировано в robots.txt».
-       `back` сырой, кодирует браузер; `urlencode` дал бы двойное кодирование. #}
+       robots. `back` сырой, кодирует браузер. #}
     <form class="form-link" method="get" action="/report">
       <input type="hidden" name="platform" value="{{ c.platform }}">
       <input type="hidden" name="channel" value="{{ c.username_lower }}">

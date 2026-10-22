@@ -245,33 +245,51 @@ def test_sitemap_holds_city_pairs_over_the_threshold_only(live, client):
         assert bad not in paths, bad
 
 
-# ── ссылка со страницы канала ────────────────────────────────────────────────
+# ── город на странице канала ────────────────────────────────────────────────
+#
+# Правка T-146 (вид M2): отдельного блока чипов «Город» на карточке больше нет.
+# Город стоит плашкой на аватарке (у местного канала, чья пара проходит порог
+# страницы города, как раньше блок) и в строке тематик с местом канала в
+# подборке города — ссылкой на `/city/<slug>/<площадка>`. Место приезжает
+# строкой `channel_place` сборщика; соседи на карточке только вкладками.
 
-def city_block(html: str) -> list[str]:
-    """Ссылки блоков «Город» на странице."""
-    return re.findall(r'<span class="ds-label">Город</span>\s*<div class="sites-list">\s*'
-                      r'<a class="chip" href="([^"]+)">([^<]+)</a>', html)
+def city_block(html: str) -> list[tuple[str, str]]:
+    """Город на карточке: плашка («plaque», имя) и ссылки строки тематик на
+    страницы городов (адрес, текст)."""
+    found = [("plaque", text) for text in
+             re.findall(r'<span class="card-plaque">([^<]+)</span>', html)]
+    cats = re.search(r'<div class="card-cats">(.*?)</div>', html, re.S)
+    if cats:
+        for href, inner in re.findall(r'<a href="(/city/[^"]+)">(.*?)</a>', cats.group(1),
+                                      re.S):
+            found.append((href, " ".join(re.sub(r"<[^>]+>", " ", inner)
+                                         .replace("&nbsp;", " ").replace("\xa0", " ")
+                                         .split())))
+    return found
 
 
-def test_local_channel_links_to_its_city_page(live, client):
+def test_local_channel_has_the_plaque_and_its_city_place(live, client):
+    live.place(3, city="kazan", rank=3, total=10)
     html = client.get("/tg/kazan_local_3").text
-    assert city_block(html) == [("/city/kazan/tg", "Telegram-каналы Казани")]
+    assert city_block(html) == [("plaque", "Казань"), ("/city/kazan/tg", "Казань № 3 из 10")]
+    assert '<span class="ds-label">Город</span>' not in html
 
 
-def test_the_block_does_not_need_a_category(live, client):
+def test_the_city_does_not_need_a_category(live, client):
+    live.place(2, city="kazan", rank=2, total=10)
     html = client.get("/tg/kazan_local_2").text
     assert "Тематики" not in html
-    assert city_block(html) == [("/city/kazan/tg", "Telegram-каналы Казани")]
+    assert city_block(html) == [("plaque", "Казань"), ("/city/kazan/tg", "Казань № 2 из 10")]
 
 
-def test_non_local_channel_has_no_city_link_but_its_local_sibling_does(live, client):
-    html = client.get("/tg/kazan_author").text
-    assert city_block(html) == [("/city/moskva/vk", "Группы ВКонтакте Москвы")]
+def test_non_local_channel_has_no_city_but_its_local_sibling_does(live, client):
+    assert city_block(client.get("/tg/kazan_author").text) == []
+    assert city_block(client.get("/vk/moskva_local").text) == [("plaque", "Москва")]
 
 
-def test_local_channel_of_a_thin_city_has_no_block(live, client):
+def test_local_channel_of_a_thin_city_has_no_city(live, client):
     assert city_block(client.get("/max/izhevsk_local").text) == []
 
 
-def test_channel_without_a_city_has_no_block(live, client):
+def test_channel_without_a_city_has_no_city(live, client):
     assert city_block(client.get("/tg/no_city").text) == []

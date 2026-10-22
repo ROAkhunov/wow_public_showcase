@@ -15,7 +15,9 @@ from conftest import forms
 pytestmark = pytest.mark.integration
 
 CATALOG_BACK = "/?subs_min=1000&sort=subs&page=2"
-FEED_BACK = "/tg/talky?posts=3#post-21"
+# T-146: третья страница ленты несёт посты 1–20, первый новый на ней — 11-й
+# (до T-146 страница N несла N десятков, и якорь был на 21-м).
+FEED_BACK = "/tg/talky?posts=3#post-11"
 
 
 @pytest.fixture

@@ -49,6 +49,13 @@ CREATE TABLE "{schema}".channel (
     adv_total            INTEGER NOT NULL DEFAULT 0,
     adv_repeat           INTEGER NOT NULL DEFAULT 0,
     adv_window_days      INTEGER,
+    -- T-146. Рекламодателей с visits от 2.
+    adv_returning        INTEGER NOT NULL DEFAULT 0,
+
+    -- T-146. Постов в неделю (posts_30d·7/30, половина вверх), NULL меньше
+    -- одного; подписчики канала и его соседей, NULL без соседей.
+    posts_week           INTEGER,
+    family_subscribers   BIGINT,
 
     stats_scraped_at     TIMESTAMPTZ,
     -- T-83: когда карточка изменилась на самом деле. Едет в sitemap как
@@ -116,6 +123,8 @@ CREATE TABLE "{schema}".channel_advertiser (
     placements_count INTEGER NOT NULL DEFAULT 0,
     last_placed_at   TIMESTAMPTZ,
     rank             INTEGER NOT NULL,
+    -- T-146. Заходы рекламодателя в канал за окно; поток пишется 1.
+    visits           INTEGER NOT NULL DEFAULT 1 CHECK (visits >= 1),
     PRIMARY KEY (channel_id, rank)
 );
 
@@ -237,4 +246,26 @@ CREATE TABLE "{schema}".landing_fact (
     label         TEXT,
     channel_id    BIGINT REFERENCES "{schema}".channel(id) ON DELETE CASCADE,
     PRIMARY KEY (platform, category_slug, city_slug, rank)
+);
+
+-- T-146. Место канала в подборках «тематика × площадка» и «город × площадка»
+-- (порядок каталога) и подборка, с которой сравнивает вывод (compare).
+CREATE TABLE "{schema}".channel_place (
+    channel_id    BIGINT NOT NULL REFERENCES "{schema}".channel(id) ON DELETE CASCADE,
+    platform      TEXT NOT NULL,
+    category_slug TEXT NOT NULL DEFAULT '',
+    city_slug     TEXT NOT NULL DEFAULT '',
+    rank          INTEGER NOT NULL,
+    total         INTEGER NOT NULL,
+    compare       BOOLEAN NOT NULL DEFAULT FALSE,
+    PRIMARY KEY (channel_id, platform, category_slug, city_slug)
+);
+
+-- T-146. Вывод карточки: kind views, posts, ads; tenths 7–9, 10 — «почти всех».
+CREATE TABLE "{schema}".channel_fact (
+    channel_id BIGINT NOT NULL REFERENCES "{schema}".channel(id) ON DELETE CASCADE,
+    rank       INTEGER NOT NULL,
+    kind       TEXT NOT NULL CHECK (kind IN ('views', 'posts', 'ads')),
+    tenths     SMALLINT NOT NULL CHECK (tenths BETWEEN 7 AND 10),
+    PRIMARY KEY (channel_id, rank)
 );

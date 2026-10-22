@@ -59,7 +59,8 @@ def test_notice_and_privacy_name_google_analytics(live, client):
     notice = " ".join(client.get("/").text.split())
     assert "файлы cookie, Яндекс.Метрику и Google Analytics" in notice
     body = " ".join(client.get("/privacy").text.split())
-    assert "Редакция от 30 сентября 2026 года" in body
+    # редакция от 22.10 — T-146 добавила в раздел 8 возвраты рекламодателей
+    assert "Редакция от 22 октября 2026 года" in body
     assert "сервисов Яндекс.Метрика и Google Analytics" in body
     assert "Счётчики Яндекс.Метрики и Google Analytics загружаются" in body
     assert "на стороне Яндекса и Google на их условиях" in body

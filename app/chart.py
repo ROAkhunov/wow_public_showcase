@@ -35,6 +35,15 @@ class Sparkline:
     minimum: int
     maximum: int
 
+    @property
+    def flat(self) -> bool:
+        """Размах истории меньше `_MIN_SPAN_FRAC` от максимума (T-146).
+
+        Мини-график карточки такой ряд не рисует: шкала растянута до того же
+        минимального размаха, и линия выходит ровной полосой без смысла. Это
+        геометрия картинки, а не метрика, поэтому флаг здесь, а не в слое."""
+        return self.maximum - self.minimum < _MIN_SPAN_FRAC * self.maximum
+
 
 def sparkline(history: list[dict]) -> Sparkline | None:
     points = [(row["point_date"], row["subscribers"]) for row in history

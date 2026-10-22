@@ -9,6 +9,10 @@
 колонке сразу под метриками основного канала, оригинал в aside. Каждая скрыта
 на чужой ширине, и это разводит CSS — здесь стоят контракты на разметку и на
 сами правила, а как оно выглядит на 390 px, проверяется глазами по DoD.
+
+Правка T-146 (PO 22.10): кнопки заказа в шапке карточки нет, а копия панели
+для телефона стоит после «Чем выделяется» (без неё — первой в основной
+колонке). Тесты кнопки и места копии переписаны под это.
 """
 import re
 
@@ -18,7 +22,6 @@ from conftest import assert_only_allowed_scripts
 
 pytestmark = pytest.mark.integration
 
-ACTIONS = re.compile(r'<div class="actions">(.*?)</div>', re.S)
 ORDER_BTN = re.compile(r'<a class="btn([^"]*\border-btn\b[^"]*)"[^>]*>(.*?)</a>', re.S)
 INVITE_MOBILE = re.compile(r'<div class="invite-mobile">(.*?)</div>', re.S)
 INVITE_PANEL = '<div class="group invite-panel">'
@@ -57,38 +60,32 @@ def _rule(css: str, selector: str) -> str:
     return body
 
 
-def own_block(body: str, channel_id: int) -> str:
-    """Разметка `section.ch-block` канала от `.head` до первой `section.panel`."""
-    start = body.index(f'<section class="ch-block" id="ch-{channel_id}">')
-    end = body.index('<section class="panel"', start)
-    return body[start:end]
+def main_column(body: str) -> str:
+    """Основная колонка карточки: от `.channel-main` до правой колонки."""
+    start = body.index('<div class="channel-main">')
+    return body[start:body.index('<aside class="side channel-side">', start)]
 
 
-# ── кнопка в шапке ───────────────────────────────────────────────────────────
+# ── шапка без кнопки (T-146) ─────────────────────────────────────────────────
+#
+# T-121 центрировала одинокую надпись кнопки заказа в шапке. С T-146 (PO 22.10)
+# кнопки в первом блоке карточки нет ни на какой ширине: выход — панель в
+# правой колонке и её копия для телефона. Тесты кнопки переписаны под это.
 
-def test_order_button_without_a_subline_centers_its_label(layer, client):
-    layer.channel(1, "max", "solo", wowblogger_slug="solo", blogger_id=3,
-                  url="https://max.ru/solo", views_organic=None, views_ad=None, ads_30d=0)
+@pytest.mark.parametrize("platform, slug, kw", [
+    ("max", "solo", dict(views_organic=None, views_ad=None, ads_30d=0)),
+    ("tg", "hooked", dict(views_organic=22_200, views_ad=95_400)),
+])
+def test_head_has_no_order_button_with_or_without_a_hook(layer, client, platform, slug, kw):
+    layer.channel(1, platform, slug, wowblogger_slug=slug, blogger_id=3,
+                  url=f"https://example.org/{slug}", **kw)
     layer.go_live()
 
-    actions = ACTIONS.search(client.get("/max/solo").text).group(1)
-    cls, inner = ORDER_BTN.search(actions).groups()
-    assert "order-btn" in cls.split()
-    assert "order-btn--solo" in cls.split()
-    assert "order-sub" not in inner
-    assert text_of(inner) == "Заказать рекламу"
-
-
-def test_order_button_with_a_subline_keeps_the_two_line_look(layer, client):
-    layer.channel(1, "tg", "hooked", wowblogger_slug="hooked", blogger_id=4,
-                  url="https://t.me/hooked", views_organic=22_200, views_ad=95_400)
-    layer.go_live()
-
-    actions = ACTIONS.search(client.get("/tg/hooked").text).group(1)
-    cls, inner = ORDER_BTN.search(actions).groups()
-    assert "order-btn" in cls.split()
-    assert "order-btn--solo" not in cls.split()
-    assert '<span class="order-sub">увидят до 95 тыс.</span>' in inner
+    body = client.get(f"/{platform}/{slug}").text
+    assert ORDER_BTN.search(body) is None
+    assert "order-sub" not in body
+    head = body[body.index('<section class="card'):body.index('<div class="channel-layout">')]
+    assert "Заказать рекламу" not in head
 
 
 def test_solo_modifier_centers_and_keeps_the_finger_height(css):
@@ -96,24 +93,28 @@ def test_solo_modifier_centers_and_keeps_the_finger_height(css):
     assert re.search(r"min-height\s*:\s*44px", _rule(css, ".order-btn"))
 
 
-# ── мобильная копия панели под метриками ────────────────────────────────────
+# ── мобильная копия панели ──────────────────────────────────────────────────
 
-def test_mobile_invite_stands_between_the_head_and_the_first_panel(layer, client):
+def test_mobile_invite_stands_after_the_strong_panel_before_the_advertisers(layer, client):
+    """T-146: копия панели для телефона — сразу после «Чем выделяется», а без
+    неё — первой в основной колонке, всегда до «Кто рекламировался»."""
     layer.channel(1, "tg", "metrics", wowblogger_slug="metrics", blogger_id=9,
                   url="https://t.me/metrics", views_ad=95_400)
+    layer.advertiser(1, 'ООО "ЗЮКВАТЕСТ"', inn="7700000001", visits=3)
+    with layer.conn.cursor() as cur:
+        cur.execute(f'UPDATE "{layer.schema}".channel SET adv_returning = 1 WHERE id = 1')
     layer.go_live()
 
     body = client.get("/tg/metrics").text
-    block = own_block(body, 1)
+    block = main_column(body)
     copies = INVITE_MOBILE.findall(block)
     assert len(copies) == 1
-    head_end = block.index('<div class="m-tiles">')
-    assert block.index('<div class="invite-mobile">') > head_end
+    assert block.index("Чем выделяется") < block.index('<div class="invite-mobile">') \
+        < block.index("Кто рекламировался")
 
     copy = copies[0]
     assert "Вашу рекламу в этом канале увидит" in text_of(copy)
     assert '<b class="invite-num">до 95 тыс.</b>' in copy
-    assert re.search(r'<a class="btn invite-btn" href="([^"]*)"', copy)
     href = re.search(r'<a class="btn invite-btn" href="([^"]*)"', copy).group(1)
     assert href.startswith("https://wowblogger.ru/bloggers/metrics?")
     assert "utm_term=card" in href and "utm_content=9" in href
@@ -135,17 +136,22 @@ def test_mobile_invite_without_a_number_shows_the_heading(layer, client):
     assert "invite-num" not in copy
 
 
-def test_mobile_invite_precedes_the_chart_when_there_is_one(layer, client):
+def test_mobile_invite_comes_first_in_the_column_without_the_strong_panel(layer, client):
+    """Мини-график подписчиков с T-146 живёт в первом блоке, панели «Динамика
+    подписчиков» нет: копия панели заказа идёт сразу под первым блоком."""
     from datetime import date, timedelta
     layer.channel(1, "tg", "charted", wowblogger_slug="charted", blogger_id=8,
                   url="https://t.me/charted")
     today = date.today()
-    layer.history(1, [(today - timedelta(days=d), 100_000 + d * 10) for d in range(10, 0, -1)])
+    layer.history(1, [(today - timedelta(days=14 * d), 100_000 + d * 10_000)
+                      for d in range(6, 0, -1)])
     layer.go_live()
 
     body = client.get("/tg/charted").text
-    assert "Динамика подписчиков" in body
-    assert body.index('<div class="invite-mobile">') < body.index("Динамика подписчиков")
+    assert "Динамика подписчиков" not in body
+    assert body.index('class="card-spark"') < body.index('<div class="invite-mobile">')
+    assert main_column(body).index('<div class="invite-mobile">') \
+        < main_column(body).index('<section class="panel">')
 
 
 def test_siblings_have_no_mobile_copy(layer, client):
@@ -159,9 +165,7 @@ def test_siblings_have_no_mobile_copy(layer, client):
 
     body = client.get("/tg/main_two").text
     assert body.count('<div class="invite-mobile">') == 1
-    assert '<div class="invite-mobile">' in own_block(body, 1)
-    sibling_start = body.index('<section class="ch-block" id="ch-2">')
-    assert '<div class="invite-mobile">' not in body[sibling_start:]
+    assert '<div class="invite-mobile">' in main_column(body)
     assert body.count(INVITE_PANEL) == 1
 
 

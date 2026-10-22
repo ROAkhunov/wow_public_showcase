@@ -85,33 +85,22 @@ def test_filter_is_pure():
 
 
 # ── страница ─────────────────────────────────────────────────────────
+#
+# T-146: описание обычного канала стоит в первом блоке под строками шапки
+# (`p.card-desc`, три строки), у авторского блога — цитатой «О чём блог» ниже
+# первого блока. Соседей полными блоками на карточке больше нет, их описания на
+# ней не выводятся. Фильтр контактов тот же в обоих местах.
 
-HEAD = re.compile(r'<div class="head">(.*?)(?=<div class="invite-mobile">|</section>)', re.S)
-TOP = re.compile(r'<div class="top">(.*?)<div class="actions">', re.S)
-SUB = '<div class="sub">'
-DESC = '<p class="desc">'
-DETAILS = '<details class="desc">'
-
-
-def heads(body: str) -> list[str]:
-    found = HEAD.findall(body)
-    assert found, "на странице нет шапки канала"
-    return found
+HEAD = re.compile(r'<section class="card(?: [^"]*)?" id="ch-\d+">(.*?)\n</section>', re.S)
+META = '<div class="card-meta">'
+DESC = '<p class="card-desc">'
+ABOUT = '<section class="card-about">'
 
 
-def desc_at(html: str) -> int:
-    """Где в куске разметки начинается описание, какой бы ни была ветка.
-
-    С T-124 абзац у коротких описаний и `<details>` у длинных — одно и то же
-    место в шапке, и место проверяется одинаково для обоих.
-    """
-    spots = [html.index(one) for one in (DESC, DETAILS) if one in html]
-    assert spots, "описания в разметке нет"
-    return min(spots)
-
-
-def has_desc(html: str) -> bool:
-    return DESC in html or DETAILS in html
+def head_of(body: str) -> str:
+    found = HEAD.search(body)
+    assert found, "на странице нет первого блока карточки"
+    return found.group(1)
 
 
 def test_description_is_shown_without_the_ad_contact(layer, client):
@@ -123,68 +112,66 @@ def test_description_is_shown_without_the_ad_contact(layer, client):
     assert "@manager" not in body
 
 
-def test_description_stands_in_the_top_under_the_sub(layer, client):
-    """T-124: описание вернулось в шапку, рядом с аватаром и под подписью.
-
-    T-120 уносила его в конец `.head`, после тематик. Причина ухода —
-    рекламный контакт выше нашей кнопки — снята фильтром, а не местом, и
-    после приёмки глазами 22.09 описание вернули наверх.
-    """
+def test_description_stands_in_the_head_under_the_meta_and_topics(layer, client):
+    """T-124 вернула описание в шапку, T-146 оставила его там: под подписью и
+    строкой тематик, над плитками, одной копией."""
     layer.channel(1, "tg", "kittens",
                   description="Про котиков и их повадки каждый день\nРеклама: @manager")
     layer.category(1, "Животные", "zhivotnye")
     layer.go_live()
-    head = heads(client.get("/tg/kittens").text)[0]
-    top = TOP.search(head).group(1)
-    assert has_desc(top), "описания в `.top` нет"
-    assert top.index(SUB) < desc_at(top), "описание стоит выше подписи"
-    after_top = head[head.index('<div class="actions">'):]
-    assert not has_desc(after_top), "вторая копия описания осталась ниже шапки"
+    body = client.get("/tg/kittens").text
+    head = head_of(body)
+    assert DESC in head, "описания в первом блоке нет"
+    assert head.index(META) < head.index('class="card-cats"') < head.index(DESC)
+    assert head.index(DESC) < head.index('class="card-groups"'), "описание ушло под плитки"
+    assert body.count("Про котиков и их повадки") == 1, "вторая копия описания"
 
 
-def test_description_stays_in_the_top_when_there_are_no_topics(layer, client):
+def test_description_stays_in_the_head_when_there_are_no_topics(layer, client):
     layer.channel(1, "tg", "kittens", description="Про котиков и их повадки каждый день")
     layer.go_live()
-    head = heads(client.get("/tg/kittens").text)[0]
-    assert '<div class="sites">' not in head
-    top = TOP.search(head).group(1)
-    assert has_desc(top)
-    assert desc_at(top) < head.index('<div class="m-tiles">'), "описание ушло под плитки"
+    head = head_of(client.get("/tg/kittens").text)
+    assert 'class="card-cats"' not in head
+    assert head.index(META) < head.index(DESC) < head.index('class="card-groups"')
 
 
 def test_emptied_description_leaves_no_paragraph(layer, client):
-    """Опустевшее после фильтра описание не даёт ни абзаца, ни `<details>`."""
+    """Опустевшее после фильтра описание не даёт ни абзаца, ни «О чём блог»."""
     layer.channel(1, "tg", "kittens", description="Реклама: @promo")
+    layer.category(1, "Авторский блог", "авторский-блог")
+    layer.channel(2, "tg", "puppies", description="Реклама: @promo2")
     layer.go_live()
-    body = client.get("/tg/kittens").text
-    assert "@promo" not in body
-    assert DESC not in body
-    assert DETAILS not in body
+    for path in ("/tg/kittens", "/tg/puppies"):
+        body = client.get(path).text
+        assert "@promo" not in body
+        assert DESC not in body
+        assert ABOUT not in body
 
 
 def test_missing_description_leaves_no_paragraph(layer, client):
     layer.channel(1, "tg", "kittens", description=None)
     layer.go_live()
-    head = heads(client.get("/tg/kittens").text)[0]
-    assert not has_desc(head), "у канала без описания в шапке пустая строка"
+    head = head_of(client.get("/tg/kittens").text)
+    assert DESC not in head, "у канала без описания в шапке пустая строка"
 
 
-def test_sibling_description_is_filtered_too(layer, client):
+def test_author_blog_description_is_filtered_in_the_about_block(layer, client):
+    """У авторского блога описание уходит из шапки в «О чём блог» — тем же
+    фильтром. Описание соседа на карточке не выводится вовсе (T-146)."""
     layer.channel(1, "tg", "main_channel", blogger_id=7, blogger_has_siblings=True,
-                  description="Про котиков и их повадки каждый день")
+                  description="Про котиков и их повадки каждый день\nПо всем вопросам: @own_manager")
+    layer.category(1, "Авторский блог", "авторский-блог")
     layer.channel(2, "vk", "vk_page", blogger_id=7, blogger_has_siblings=True,
-                  description="Про собак и их повадки каждый день\nПо всем вопросам: @sib_manager")
+                  description="Про собак и их повадки каждый день")
     layer.sibling(1, 2)
     layer.sibling(2, 1)
     layer.go_live()
     body = client.get("/tg/main_channel").text
-    assert "Про собак" in body
-    assert "@sib_manager" not in body
-    assert len(heads(body)) == 2
-    for head in heads(body):
-        top = TOP.search(head).group(1)
-        assert has_desc(top), "у соседа описание не в `.top`"
-        assert top.index(SUB) < desc_at(top)
+    assert DESC not in head_of(body)
+    about = body[body.index(ABOUT):]
+    assert "Про котиков и их повадки каждый день" in about
+    assert "@own_manager" not in body
+    assert "Про собак" not in body
 
 
 # ── стиль ────────────────────────────────────────────────────────────────────

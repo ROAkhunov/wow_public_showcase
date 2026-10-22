@@ -8,6 +8,11 @@
 11.08): 10 постов и кнопка «Ещё» — переход на следующий адрес (с T-155 это
 кнопка GET-формы, а не ссылка: по `?posts=N` ходил Google). Клиентского JS на сайте нет,
 поэтому «прогрузить ещё» означает открыть следующий адрес.
+
+Правка T-146 (PO 22.10): соседние площадки на карточке только вкладками, без
+метрик, ленты и рекламодателей (отменяет полные блоки 27.07). Лента без
+параметра — три поста и «Все публикации за месяц (N)» на `?posts=2#post-4`,
+дальше по десятку. Тесты обоих правил переписаны под это.
 """
 import pytest
 
@@ -35,10 +40,11 @@ def family(layer):
     return main, vk
 
 
-# ── полные блоки площадок ────────────────────────────────────────────────────
+# ── площадки автора (T-146: вкладки вместо полных блоков) ───────────────────
 
-def test_sibling_platform_gets_a_full_block_not_a_chip(layer, client):
-    """Плитки метрик, а не название со ссылкой: решение 27.07 про «целиком»."""
+def test_sibling_platform_is_a_tab_not_a_full_block(layer, client):
+    """T-146 (PO 22.10) отменяет полные блоки 27.07: у соседа на карточке
+    вкладка с именем и подписчиками, без метрик, ленты и рекламодателей."""
     family(layer)
     layer.post(2, "vp1", text="Пост во вконтакте про кухню")
     layer.history(2, [("2026-05-01", 40_000), ("2026-06-01", 44_000),
@@ -47,26 +53,29 @@ def test_sibling_platform_gets_a_full_block_not_a_chip(layer, client):
     layer.go_live()
 
     body = client.get("/tg/main_channel").text
-    assert "48 000" in body.replace("\xa0", " ").replace(" ", " "), "нет метрик соседа"
-    assert "про кухню" in body, "нет ленты соседа"
-    assert "ООО «Соседи»" in body, "нет рекламодателей соседа"
-    assert "Динамика подписчиков" in body
+    tabs = body[body.index('<nav class="card-tabs"'):body.index("</nav>",
+                                                               body.index('<nav class="card-tabs"'))]
+    assert "48 тыс." in tabs.replace("\xa0", " "), "у вкладки соседа нет подписчиков"
+    assert "про кухню" not in body, "лента соседа на карточке"
+    assert "ООО «Соседи»" not in body, "рекламодатели соседа на карточке"
+    assert "Динамика подписчиков" not in body
 
 
-def test_platforms_are_stacked_with_anchors_and_no_tabs(layer, client):
+def test_platforms_are_tabs_linking_to_their_own_pages(layer, client):
     family(layer)
     layer.go_live()
     body = client.get("/tg/main_channel").text
-    assert 'id="ch-2"' in body and 'href="#ch-2"' in body
-    assert "role=\"tab\"" not in body
+    assert 'href="/vk/vk_page"' in body
+    assert 'id="ch-2"' not in body and 'href="#ch-2"' not in body
 
 
-def test_sibling_block_promises_only_what_we_have(layer, client):
+def test_author_line_names_only_what_we_have(layer, client):
     """Дзен, инстаграм и тикток в дамп не попадают вовсе, часть площадок автора
-    не появится никогда. Подпись это признаёт, а не обещает все."""
+    не появится никогда. Строка «Автор ведёт» называет только площадки базы."""
     family(layer)
     layer.go_live()
-    assert "в нашей базе" in client.get("/tg/main_channel").text
+    body = client.get("/tg/main_channel").text
+    assert "Автор ведёт Telegram, ВКонтакте" in body
 
 
 def test_single_channel_has_no_platforms_block_at_all(layer, client):
@@ -82,61 +91,64 @@ def test_sibling_block_links_to_its_own_page(layer, client):
     assert '/vk/vk_page' in client.get("/tg/main_channel").text
 
 
-# ── пагинация ленты ──────────────────────────────────────────────────────────
+# ── пагинация ленты (T-146: три поста, дальше по десятку) ───────────────────
 
 def feed_of(layer, cid, n):
     for i in range(n):
         layer.post(cid, f"p{i}", text=f"Публикация номер {i}", days_ago=i)
 
 
-def test_feed_shows_ten_posts_and_offers_more(layer, client):
+def test_feed_shows_three_posts_and_offers_the_whole_month(layer, client):
     layer.channel(1, "tg", "talky")
     feed_of(layer, 1, 25)
     layer.go_live()
 
     body = client.get("/tg/talky").text
-    assert body.count("Публикация номер") == 10
+    assert body.count("Публикация номер") == 3
     more = more_form(body)
-    assert more, "кнопки «Ещё» нет"
+    assert more, "кнопки «Все публикации за месяц» нет"
     assert more["fields"] == {"posts": "2"}
-    assert more["attrs"]["action"] == "/tg/talky#post-11", (
-        "кнопка «Ещё» без якоря на новый пост вернёт на верх страницы")
+    assert more["attrs"]["action"] == "/tg/talky#post-4", (
+        "кнопка без якоря на новый пост вернёт на верх страницы")
+    assert more["buttons"][0]["text"] == "Все публикации за месяц (25)"
 
 
 def test_second_page_of_the_feed_continues_the_same_channel(layer, client):
-    """Лента накопительная (T-108): страница 2 несёт посты 1-20, а не только
-    второй десяток."""
+    """Лента накопительная (T-108): с T-146 страница N несёт посты
+    1…(N−1)·10, вторая — первый десяток."""
     layer.channel(1, "tg", "talky")
     feed_of(layer, 1, 25)
     layer.go_live()
 
     body = client.get("/tg/talky?posts=2").text
-    assert body.count("Публикация номер") == 20
-    assert "Публикация номер 0" in body and "Публикация номер 19" in body
+    assert body.count("Публикация номер") == 10
+    assert "Публикация номер 0" in body and "Публикация номер 9" in body
 
 
 def test_last_page_of_the_feed_offers_nothing_more(layer, client):
     layer.channel(1, "tg", "talky")
     feed_of(layer, 1, 12)
     layer.go_live()
-    # Подстрока `posts=2` на странице есть и законно: в скрытом `back` формы
-    # «Сообщить». Ищется сама форма «Ещё».
-    assert more_form(client.get("/tg/talky?posts=2").text) is None
+    # Подстрока `posts=3` на странице есть и законно: в скрытом `back` формы
+    # «Сообщить». Ищется сама форма «Ещё». Страниц у 12 постов три.
+    assert more_form(client.get("/tg/talky?posts=2").text) is not None
+    assert more_form(client.get("/tg/talky?posts=3").text) is None
 
 
 def test_feed_anchor_lands_on_the_first_new_post_own_channel_only(layer, client):
-    """T-108: якорь «Ещё» клеит первый новый пост, не секцию целиком, и только
-    у своего канала — у соседа по семье карточки без `id`."""
+    """T-108: якорь «Ещё» клеит первый новый пост, не секцию целиком. Лента
+    соседа на карточке не выводится вовсе (T-146)."""
     main, vk = family(layer)
     feed_of(layer, 1, 25)
     layer.post(2, "vp1", text="Пост во вконтакте")
     layer.go_live()
 
-    page2 = client.get("/tg/main_channel?posts=2").text
-    assert page2.count("Публикация номер") == 20
-    assert 'id="post-11"' in page2
-    assert page2.count('id="post-') == 20, "id должен быть только у своих постов"
-    assert "Все публикации канала" in page2, "у соседа своя ссылка на всю ленту"
+    page3 = client.get("/tg/main_channel?posts=3").text
+    assert page3.count("Публикация номер") == 20
+    assert 'id="post-11"' in page3
+    assert page3.count('id="post-') == 20
+    assert "Пост во вконтакте" not in page3
+    assert "Все публикации канала" not in page3
 
 
 def test_feed_page_beyond_the_last_is_404_not_an_empty_page(layer, client):

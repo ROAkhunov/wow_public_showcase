@@ -99,7 +99,7 @@ def test_card_report_form_carries_the_channel_and_the_feed_page(layer, client):
     seed(layer)
     [f] = report_forms(client.get("/tg/ch1?posts=3").text)
     assert f["attrs"].get("method") == "get"
-    assert f["fields"] == {"platform": "tg", "channel": "ch1", "back": "/tg/ch1?posts=3#post-21"}
+    assert f["fields"] == {"platform": "tg", "channel": "ch1", "back": "/tg/ch1?posts=3#post-11"}
     [button] = f["buttons"]
     assert button["text"] == "Сообщить"
     assert button["attrs"].get("class") == "btn btn--ghost"
@@ -132,25 +132,30 @@ def test_submitting_the_form_opens_the_report_for_that_channel(layer, client):
 
 
 # ── «Ещё» в ленте ────────────────────────────────────────────────────────────
+#
+# T-146: без параметра в ленте три поста и «Все публикации за месяц (N)» на
+# `?posts=2#post-4`, дальше «Ещё» по десятку. Страниц у 25 постов четыре.
 
 def test_more_is_a_form_with_the_next_page_and_the_anchor_on_the_new_post(layer, client):
     seed(layer)
     [f] = more_forms(client.get("/tg/ch1").text)
     assert f["attrs"].get("method") == "get"
-    assert f["attrs"].get("action") == "/tg/ch1#post-11"
+    assert f["attrs"].get("action") == "/tg/ch1#post-4"
     assert f["fields"] == {"posts": "2"}
     [button] = f["buttons"]
-    assert button["text"] == "Ещё"
+    assert button["text"] == "Все публикации за месяц (25)"
     assert button["attrs"].get("class") == "btn btn--ghost more"
 
     [f2] = more_forms(client.get("/tg/ch1?posts=2").text)
-    assert f2["attrs"]["action"] == "/tg/ch1#post-21"
+    assert f2["attrs"]["action"] == "/tg/ch1#post-11"
     assert f2["fields"] == {"posts": "3"}
+    assert f2["buttons"][0]["text"] == "Ещё"
 
 
 def test_last_feed_page_has_no_more_form(layer, client):
     seed(layer)
-    assert more_forms(client.get("/tg/ch1?posts=3").text) == []
+    assert more_forms(client.get("/tg/ch1?posts=3").text) != []
+    assert more_forms(client.get("/tg/ch1?posts=4").text) == []
 
 
 def test_the_more_form_lands_on_the_next_feed_page(layer, client):
@@ -158,7 +163,7 @@ def test_the_more_form_lands_on_the_next_feed_page(layer, client):
     f = more_forms(client.get("/tg/ch1").text)[0]
     r = client.get(f["attrs"]["action"].split("#")[0] + "?" + urlencode(f["fields"]))
     assert r.status_code == 200
-    assert r.text.count("Публикация номер") == 20
+    assert r.text.count("Публикация номер") == 10
 
 
 # ── без JS ───────────────────────────────────────────────────────────────────

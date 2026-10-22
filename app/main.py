@@ -23,6 +23,7 @@ from fastapi.responses import (FileResponse, HTMLResponse, PlainTextResponse,
                                RedirectResponse, Response)
 from fastapi.templating import Jinja2Templates
 
+from app import card
 from app import format as fmt
 from app import jsonld
 from app import report as rep
@@ -1099,7 +1100,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return RedirectResponse(f"/{platform}/{username}", status_code=301)
 
         row = app.state.db.channel(platform, username, feed_page=feed,
-                                   feed_size=settings.feed_size)
+                                   feed_size=settings.feed_size,
+                                   feed_first=settings.feed_first)
         if not row:
             # Канал мог сменить имя на площадке, а адрес страницы собран из
             # имени. Прежний адрес отвечает переездом, а не 404: иначе каждое
@@ -1108,7 +1110,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if moved:
                 return RedirectResponse(f"/{platform}/{quote(moved)}", status_code=301)
             return not_found(request, "Такого канала в базе нет")
-        if feed > max(row["feed_pages"], 1):
+        # Страниц ленты у канала с тремя постами и меньше одна, и `?posts=2` у
+        # него 404, а не та же лента вторым адресом (T-146).
+        if feed > row["feed_pages"]:
             return not_found(request, "Такой страницы ленты нет")
         if feed > 1:
             request.state.robots = FOLLOW_ONLY
@@ -1123,19 +1127,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if already is not None:
             return already
         name = row["display_name"] or row["username"]
-        # Ссылка на страницу города (T-134) у каждого местного канала семьи,
-        # чья пара проходит порог. Тематика известна у четверти каналов, так
-        # что от неё блок не зависит.
-        local = [(ch["platform"], ch["city_slug"]) for ch in row["family"]
-                 if ch.get("is_local") and ch.get("city_slug")]
-        cities = {(r["platform"], r["city_slug"]): r
-                  for r in city_pages(app.state.db.city_sections(pairs=local))} if local else {}
-        city_links = {}
-        for ch in row["family"]:
-            pair = cities.get((ch["platform"], ch.get("city_slug"))) if ch.get("is_local") else None
-            if pair:
-                city_links[ch["id"]] = (city_url(pair["city_slug"], pair["platform"]),
-                                        city_title(pair["platform"], pair["name_gen"]))
+        # Плашка города на аватарке (T-146): у местного канала, чья пара
+        # «площадка + город» проходит порог страницы города (T-134).
+        city_plaque = None
+        if row.get("is_local") and row.get("city_slug"):
+            pairs = city_pages(app.state.db.city_sections(
+                pairs=[(row["platform"], row["city_slug"])]))
+            city_plaque = pairs[0]["name"] if pairs else None
+        author = card.is_author(row)
+        page_feed = None
+        if feed > 1:
+            page_feed = card.first_new_post(feed, settings.feed_first, settings.feed_size)
+        more_feed = None
+        if feed < row["feed_pages"]:
+            more_feed = card.first_new_post(feed + 1, settings.feed_first, settings.feed_size)
         # Блок похожих внизу карточки: до T-83 страница канала была тупиком —
         # 143 тысячи карточек связаны только вверх, и краулер добирался до
         # глубины перебором 2 700 страниц пагинации.
@@ -1145,10 +1150,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # тем же `safe_back`, что и возврат формы обращений (T-73), иначе
         # параметр уводит на чужой домен. Пустой `back` кнопке подбирает
         # скрипт `_back_link.html`.
+        chart = sparkline(row["history"])
+        groups = card.tile_groups(row, build.show_er)
+        for a in row["advertisers"]:
+            a["returned"] = card.returned(a)
         response = render(request, "channel.html", c=row, family=row["family"],
                           back=rep.safe_back(request.query_params.get("back")),
-                          charts={r["id"]: sparkline(r["history"]) for r in row["family"]},
-                          feed_page=feed, build=build, city_links=city_links,
+                          chart=chart if chart and not chart.flat else None,
+                          feed_page=feed, page_feed=page_feed, more_feed=more_feed,
+                          build=build, city_plaque=city_plaque, author=author,
+                          heading=card.heading(row, row["family"]),
+                          runs=card.author_runs(row, row["family"]),
+                          topics=card.topics_line(row, settings.page_size),
+                          groups=groups, groups_below=card.groups_below(groups),
+                          conclusion=card.conclusion(row),
+                          returns=card.returns_line(row, author),
                           built_at=row["built_at"],
                           similar=app.state.db.similar(row, limit=SIMILAR_LIMIT),
                           page_title=fmt.channel_title(name, row["username"],

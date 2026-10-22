@@ -124,7 +124,9 @@ def test_channel_right_column_has_three_blocks_once(layer, client):
     assert body.count("Последнее обновление") == 1
 
 
-def test_right_column_absent_for_siblings_button_stays_in_their_header(layer, client):
+def test_right_column_only_for_the_channel_siblings_order_on_their_own_page(layer, client):
+    """T-146: сосед на карточке — вкладка. Его кнопка размещения и колонка —
+    на его собственной странице, куда вкладка ведёт."""
     main = layer.channel(1, "tg", "main_channel", blogger_id=7, blogger_has_siblings=True)
     vk = layer.channel(2, "vk", "vk_page", blogger_id=7, blogger_has_siblings=True,
                        wowblogger_slug="sosed-slug")
@@ -133,6 +135,7 @@ def test_right_column_absent_for_siblings_button_stays_in_their_header(layer, cl
     layer.go_live()
 
     body = client.get("/tg/main_channel").text
-    # У соседа кнопка размещения в его шапке (правой колонки у него нет).
-    assert "https://wowblogger.ru/bloggers/sosed-slug" in body
+    assert "https://wowblogger.ru/bloggers/sosed-slug" not in body
+    assert 'href="/vk/vk_page"' in body
     assert body.count("Нашли неточность?") == 1, "карточка ОС только у основного канала"
+    assert "https://wowblogger.ru/bloggers/sosed-slug" in client.get("/vk/vk_page").text

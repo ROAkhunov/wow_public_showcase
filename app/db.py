@@ -187,13 +187,21 @@ class Showcase:
 
     # ── страница канала ──────────────────────────────────────────────────
     def channel(self, platform: str, username: str, *, feed_page: int = 1,
-                feed_size: int = 10) -> dict | None:
+                feed_size: int = 10, feed_first: int = 3) -> dict | None:
         """Канал со всем, что рисуется на его странице, или None.
 
-        Площадки автора приезжают полными блоками (решение PO 27.07): у соседа
-        свои метрики, история, тематики, рекламодатели и лента. Всё это берётся
-        ПАКЕТНО — один запрос на всю семью по каждому виду данных, а не по
-        запросу на соседа: иначе страница растёт с шести запросов до тридцати.
+        Соседние площадки автора — только вкладки (T-146, отменяет полные блоки
+        решения PO 27.07): у соседа берутся поля вкладки, без метрик, ленты и
+        рекламодателей. Семья — канал первым, дальше соседи по подписчикам.
+
+        Лента (T-146): без параметра `feed_first` постов, страница N от второй
+        накопительно несёт посты 1…(N−1)·`feed_size`. `feed_total` — постов в
+        ленте, `feed_pages` — страниц: одна, если постов не больше `feed_first`,
+        иначе ⌈посты/`feed_size`⌉ + 1.
+
+        Место в подборках, вывод и заходы рекламодателей приехали с T-146:
+        вчерашний дамп их не знает, поэтому `_maybe`, и карточка на нём
+        отвечает без этих блоков, а не пятисоткой.
         """
         with self._cursor() as (cur, build):
             cur.execute("""
@@ -206,53 +214,62 @@ class Showcase:
             cid = channel["id"]
 
             cur.execute("""
-                SELECT c.* FROM channel_sibling s JOIN channel c ON c.id = s.sibling_channel_id
+                SELECT c.id, c.platform, c.username, c.username_lower, c.display_name,
+                       c.subscribers
+                FROM channel_sibling s JOIN channel c ON c.id = s.sibling_channel_id
                 WHERE s.channel_id = %s
                 ORDER BY c.subscribers DESC NULLS LAST, c.id
             """, (cid,))
             siblings = cur.fetchall()
-            family = [channel] + siblings
-            ids = [row["id"] for row in family]
 
-            history = self._by_channel(cur, """
-                SELECT channel_id, point_date, subscribers FROM channel_history
-                WHERE channel_id = ANY(%s) AND subscribers IS NOT NULL
-                ORDER BY channel_id, point_date
-            """, ids)
-            categories = self._by_channel(cur, """
-                SELECT channel_id, category_name, category_slug FROM channel_category
-                WHERE channel_id = ANY(%s) ORDER BY channel_id, category_name
-            """, ids)
-            advertisers = self._by_channel(cur, """
-                SELECT channel_id, label, inn, ogrn, entity_type, placements_count,
-                       last_placed_at
-                FROM channel_advertiser WHERE channel_id = ANY(%s) ORDER BY channel_id, rank
-            """, ids)
-            # Лента соседа всегда первая страница: «Ещё» у него ведёт на его
-            # собственный адрес, а не на следующую страницу этой семьи.
-            posts = self._by_channel(cur, """
-                SELECT * FROM (
-                    SELECT *, row_number() OVER (PARTITION BY channel_id
-                        ORDER BY posted_at DESC NULLS LAST, platform_post_id DESC) AS n
-                    FROM channel_post WHERE channel_id = ANY(%s)) t
-                WHERE n <= %s ORDER BY channel_id, n
-            """, ids, feed_size * feed_page)
+            cur.execute("""
+                SELECT point_date, subscribers FROM channel_history
+                WHERE channel_id = %s AND subscribers IS NOT NULL ORDER BY point_date
+            """, (cid,))
+            channel["history"] = cur.fetchall()
+            cur.execute("""
+                SELECT category_name, category_slug FROM channel_category
+                WHERE channel_id = %s ORDER BY category_name
+            """, (cid,))
+            channel["categories"] = cur.fetchall()
+            # Колонки перечислены явно, поэтому `visits` здесь нет: на вчерашнем
+            # дампе без неё упал бы весь запрос. Заходы — отдельной выборкой ниже.
+            cur.execute("""
+                SELECT rank, label, inn, ogrn, entity_type, placements_count, last_placed_at
+                FROM channel_advertiser WHERE channel_id = %s ORDER BY rank
+            """, (cid,))
+            channel["advertisers"] = cur.fetchall()
+            cur.execute("SELECT count(*) AS n FROM channel_post WHERE channel_id = %s", (cid,))
+            total = cur.fetchone()["n"]
+            limit = feed_first if feed_page == 1 else (feed_page - 1) * feed_size
+            cur.execute("""
+                SELECT *, row_number() OVER (
+                           ORDER BY posted_at DESC NULLS LAST, platform_post_id DESC) AS n
+                FROM channel_post WHERE channel_id = %s
+                ORDER BY n LIMIT %s
+            """, (cid, limit))
+            channel["posts"] = cur.fetchall()
 
-            for row in family:
-                own = posts.get(row["id"], [])
-                row["history"] = history.get(row["id"], [])
-                row["categories"] = categories.get(row["id"], [])
-                row["advertisers"] = advertisers.get(row["id"], [])
-                # Своя лента накопительная (T-108): страница N несёт посты
-                # 1..N·feed_size, запрос уже ограничил `own` этим числом.
-                # У соседа всегда только первая страница.
-                row["posts"] = own if row["id"] == cid else own[:feed_size]
-                row["built_at"] = build.built_at
-
-            channel["siblings"] = siblings
-            channel["family"] = family
-            channel["feed_pages"] = self._feed_pages(cur, cid, feed_size)
-            return channel
+        visits = {r["rank"]: r["visits"] for r in self._maybe(
+            "SELECT rank, visits FROM channel_advertiser WHERE channel_id = %s", (cid,))}
+        for row in channel["advertisers"]:
+            row["visits"] = visits.get(row["rank"])
+        channel["places"] = self._maybe("""
+            SELECT p.platform, p.category_slug, p.city_slug, p.rank, p.total, p.compare,
+                   ci.name AS city_name
+            FROM channel_place p LEFT JOIN city ci ON ci.city_slug = p.city_slug
+            WHERE p.channel_id = %s
+            ORDER BY p.city_slug, p.category_slug
+        """, (cid,))
+        channel["facts"] = self._maybe(
+            "SELECT rank, kind, tenths FROM channel_fact WHERE channel_id = %s ORDER BY rank",
+            (cid,))
+        channel["built_at"] = build.built_at
+        channel["siblings"] = siblings
+        channel["family"] = [channel] + siblings
+        channel["feed_total"] = total
+        channel["feed_pages"] = 1 if total <= feed_first else pages_in(total, feed_size) + 1
+        return channel
 
     @staticmethod
     def _by_channel(cur, sql: str, ids: list[int], *extra) -> dict[int, list[dict]]:
@@ -262,11 +279,6 @@ class Showcase:
         for row in cur.fetchall():
             out.setdefault(row["channel_id"], []).append(row)
         return out
-
-    @staticmethod
-    def _feed_pages(cur, cid: int, size: int) -> int:
-        cur.execute("SELECT count(*) AS n FROM channel_post WHERE channel_id = %s", (cid,))
-        return pages_in(cur.fetchone()["n"], size)
 
     # ── каталог ──────────────────────────────────────────────────────────
     def catalog(self, platform: str | None = None, category: str | None = None,

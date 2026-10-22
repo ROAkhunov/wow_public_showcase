@@ -21,7 +21,6 @@ pytestmark = pytest.mark.integration
 INVITE_ROW = re.compile(r'<div class="invite">(.*?)</div>', re.S)
 INVITE_PANEL = re.compile(r'<div class="group invite-panel">(.*?)</div>', re.S)
 INVITE_MOBILE = re.compile(r'<div class="invite-mobile">(.*?)</div>', re.S)
-ACTIONS = re.compile(r'<div class="actions">(.*?)</div>', re.S)
 ORDER_BTN = re.compile(r'<a class="btn([^"]*\border-btn\b[^"]*)"[^>]*>(.*?)</a>', re.S)
 
 ADS_PHRASE = "За месяц в канале вышло 12 рекламных постов"
@@ -117,9 +116,9 @@ def test_channel_page_without_reach_promises_the_ads(layer, client):
     layer.go_live()
 
     body = client.get("/max/club1").text
-    cls, inner = ORDER_BTN.search(ACTIONS.search(body).group(1)).groups()
-    assert "order-btn--solo" not in cls
-    assert text_of(inner) == "Заказать рекламу 12 рекламных за месяц"
+    # T-146 (PO 22.10): кнопки заказа в шапке карточки больше нет, крючок
+    # стоит в панели и в её копии для телефона.
+    assert ORDER_BTN.search(body) is None
 
     for pattern in (INVITE_PANEL, INVITE_MOBILE):
         html = pattern.search(body).group(1)
@@ -136,9 +135,7 @@ def test_channel_page_without_reach_and_ads_stays_neutral(layer, client):
     layer.go_live()
 
     body = client.get("/max/club0").text
-    cls, inner = ORDER_BTN.search(ACTIONS.search(body).group(1)).groups()
-    assert "order-btn--solo" in cls
-    assert text_of(inner) == "Заказать рекламу"
+    assert ORDER_BTN.search(body) is None                # T-146: шапка без кнопки
     for pattern in (INVITE_PANEL, INVITE_MOBILE):
         html = pattern.search(body).group(1)
         assert text_of(html) == "Реклама в этом канале Заказать рекламу →"

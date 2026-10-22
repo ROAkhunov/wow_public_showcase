@@ -12,6 +12,11 @@ T-120 унесла описание в конец шапки, под плитк�
 
 Геометрия браузером здесь не меряется (её проверяет PO глазами по DoD) —
 стоят контракты на разметку и на сами правила, которые эту геометрию держат.
+
+Правка T-146 (PO 22.10, вид M2): свёртка `<details>` и порог в 28 знаков
+отменены — описание стоит абзацем под строками шапки и обрезается CSS до трёх
+строк. Тесты разметки переписаны; правила старой шапки ниже остаются, на них
+держатся превью дизайн-системы.
 """
 import re
 
@@ -21,10 +26,15 @@ pytestmark = pytest.mark.integration
 
 
 # ── разметка ─────────────────────────────────────────────────────────────────
+#
+# Правка T-146 (вид M2, PO 22.10): справа от аватарки 300×300 места на
+# несколько строк, и свёртка в `<details>` с порогом 28 знаков отменена.
+# Описание обычного канала — один абзац `p.card-desc` под строками шапки,
+# обрезанный CSS до трёх строк; у авторского блога оно уходит в «О чём блог».
+# Тесты свёртки переписаны под это правило.
 
 DETAILS = re.compile(r'<details class="desc">(.*?)</details>', re.S)
-PARAGRAPH = re.compile(r'<p class="desc">(.*?)</p>', re.S)
-DESC_TEXT = re.compile(r'<span class="desc-text">(.*?)</span>', re.S)
+PARAGRAPH = re.compile(r'<p class="card-desc">(.*?)</p>', re.S)
 
 #: Наполнитель, которого фильтр T-120 не касается: ни маркера, ни контакта.
 FILLER = "Канал про кино и музыку каждый день новые обзоры и подборки "
@@ -44,89 +54,67 @@ def desc_of_length(n: int) -> str:
     return text
 
 
-def test_long_description_is_collapsed_into_details(layer, client):
-    text = desc_of_length(120)
+@pytest.mark.parametrize("length", [20, 28, 29, 120])
+def test_description_is_one_paragraph_whatever_its_length(layer, client, length):
+    """Порога длины больше нет: короткое и длинное описание — один абзац,
+    обрезку до трёх строк делает CSS (`.card-desc`)."""
+    text = desc_of_length(length)
     layer.channel(1, "tg", "kittens", description=text)
     layer.go_live()
     body = client.get("/tg/kittens").text
 
-    inside = DETAILS.search(body)
-    assert inside, "длинное описание не свёрнуто в `<details class=\"desc\">`"
-    assert "<summary>" in inside.group(1), "у `<details>` нет `<summary>`"
-    held = DESC_TEXT.search(inside.group(1))
-    assert held, "текст описания не завёрнут в `<span class=\"desc-text\">` — обрезать нечего"
-    assert held.group(1).strip() == text
-    assert PARAGRAPH.search(body) is None, "описание задвоилось абзацем"
-
-
-def test_short_description_stays_a_plain_paragraph(layer, client):
-    text = desc_of_length(20)
-    layer.channel(1, "tg", "kittens", description=text)
-    layer.go_live()
-    body = client.get("/tg/kittens").text
-
-    inside = PARAGRAPH.search(body)
-    assert inside, "короткое описание не абзац"
-    assert inside.group(1).strip() == text
-    assert DETAILS.search(body) is None, "короткое описание нечего разворачивать"
+    inside = PARAGRAPH.findall(body)
+    assert [p.strip() for p in inside] == [text]
+    assert DETAILS.search(body) is None, "свёртки в `<details>` больше нет"
     assert "desc-text" not in body
 
 
-@pytest.mark.parametrize("length, collapsed", [(28, False), (29, True)])
-def test_threshold_is_checked_from_both_sides(layer, client, length, collapsed):
-    """Порог 28: ровно 28 символов — абзац, 29 — уже свёртка."""
-    layer.channel(1, "tg", "kittens", description=desc_of_length(length))
-    layer.go_live()
-    body = client.get("/tg/kittens").text
-    assert bool(DETAILS.search(body)) is collapsed
-    assert bool(PARAGRAPH.search(body)) is not collapsed
-
-
-def test_branch_is_chosen_by_the_clipped_text(layer, client):
-    """Ветка выбирается по тому, что выводится, а не по сырой строке.
-
-    `clip` схлопывает пробелы и переносы: описание в 30 символов до него и в
-    23 после обязано остаться абзацем, иначе у каждого описания с переносами
-    в шапке заведётся подсказка «ещё» на пустом месте.
-    """
+def test_paragraph_carries_the_clipped_text(layer, client):
+    """В абзаце то, что выводится: `clip` схлопывает пробелы и переносы."""
     raw = "Канал про кино\n\n\n     и музыку"
-    assert len(raw) > 28 and len(" ".join(raw.split())) <= 28
     layer.channel(1, "tg", "kittens", description=raw)
     layer.go_live()
     body = client.get("/tg/kittens").text
 
-    inside = PARAGRAPH.search(body)
-    assert inside, "описание, короткое после клипа, свернули в `<details>`"
-    assert inside.group(1).strip() == "Канал про кино и музыку"
+    assert PARAGRAPH.search(body).group(1).strip() == "Канал про кино и музыку"
 
 
-def test_filtered_and_clipped_text_goes_into_the_collapsed_line(layer, client):
-    """Внутри свёртки — текст после фильтра T-120 и клипа на 400."""
+def test_filtered_and_clipped_text_goes_into_the_paragraph(layer, client):
+    """В абзаце — текст после фильтра T-120 и клипа на 400."""
     layer.channel(1, "tg", "kittens",
                   description=desc_of_length(500) + " Реклама: @manager")
     layer.go_live()
     body = client.get("/tg/kittens").text
 
-    shown = DESC_TEXT.search(DETAILS.search(body).group(1)).group(1).strip()
+    shown = PARAGRAPH.search(body).group(1).strip()
     assert "@manager" not in body
     assert shown.startswith("Канал про кино")
     assert shown.endswith("…"), "клипа на 400 не видно"
     assert len(shown) <= 401
 
 
-def test_sibling_description_collapses_the_same_way(layer, client):
-    """Шаблон один: у соседа шапка ведёт себя как у основного канала."""
+def test_sibling_description_is_not_on_the_card(layer, client):
+    """T-146: сосед на карточке — вкладка, его описания здесь нет."""
     layer.channel(1, "tg", "main_channel", blogger_id=7, blogger_has_siblings=True,
                   description=desc_of_length(20))
     layer.channel(2, "vk", "vk_page", blogger_id=7, blogger_has_siblings=True,
-                  description=desc_of_length(120))
+                  description="Совсем другое описание соседа")
     layer.sibling(1, 2)
     layer.sibling(2, 1)
     layer.go_live()
     body = client.get("/tg/main_channel").text
 
     assert len(PARAGRAPH.findall(body)) == 1
-    assert len(DETAILS.findall(body)) == 1
+    assert "Совсем другое описание соседа" not in body
+
+
+def test_description_is_clamped_to_three_lines(client):
+    css = re.sub(r"/\*.*?\*/", " ", client.get("/assets/components.css").text, flags=re.S)
+    rule = "".join(decls for heads, decls in re.findall(r"([^{}]+)\{([^}]*)\}", css)
+                   if ".card-desc" in [one.strip() for one in heads.split(",")])
+    assert re.search(r"-webkit-line-clamp\s*:\s*3", rule)
+    assert re.search(r"overflow\s*:\s*hidden", rule)
+    assert "anywhere" in rule
 
 
 # ── стиль ────────────────────────────────────────────────────────────────────

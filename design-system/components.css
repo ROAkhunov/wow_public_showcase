@@ -1001,6 +1001,192 @@ a.sn-row:hover { background: var(--accent-soft); color: var(--accent-dark); }
   .channel-side .group { border-top: 0; padding-top: 0; }
 }
 
+/* ── Карточка канала, вид M2 (T-146) ───────────────────────────────────────
+   Заголовок, вкладки площадок автора и первый блок на всю ширину: аватарка
+   300×300, справа имя, строки шапки и плитки группами. Соседние площадки —
+   только вкладки, полных блоков соседей больше нет (отменяет 27.07).
+   Старые правила шапки (`.head`, `.top`, `.m-tiles`, `.order-btn`, оглавление
+   `.sites-nav`) карточка не использует; их держат превью дизайн-системы. */
+
+.card-title {
+  margin: var(--sp-4) 0 0;
+  font-size: 34px; line-height: 1.15; font-weight: 800; letter-spacing: -.01em;
+  overflow-wrap: anywhere;
+}
+.card-title .dim { color: var(--dim); font-weight: 600; }
+
+/* Вкладки не переносятся, а листаются вбок своей полосой: у автора до шести
+   площадок, и вторая строка вкладок читалась бы как другой блок. */
+.card-tabs {
+  display: flex; gap: var(--sp-2); margin: var(--sp-4) 0 0;
+  overflow-x: auto; padding-bottom: 2px;
+}
+.card-tab {
+  display: inline-flex; align-items: center; gap: var(--sp-2); flex: none;
+  height: 40px; padding: 0 var(--sp-4) 0 var(--sp-2);
+  border-radius: var(--r-pill); border: 1px solid var(--line); background: var(--surface);
+  font-weight: 600; font-size: var(--fs-body); color: var(--text); white-space: nowrap;
+}
+.card-tab .n { color: var(--dim); font-weight: 500; }
+.card-tab.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.card-tab.on .n { color: rgba(255, 255, 255, .8); }
+a.card-tab:hover { border-color: var(--accent-line); background: var(--accent-soft); }
+
+/* Первый блок сеткой с именованными областями: группы плиток — отдельная
+   область, а не хвост текстовой колонки, чтобы на средней ширине уйти под
+   аватарку на всю ширину блока, не размечая плитки второй раз. */
+.card {
+  display: grid;
+  grid-template-columns: 300px minmax(0, 1fr);
+  grid-template-rows: auto 1fr;
+  grid-template-areas: "photo info" "photo groups";
+  column-gap: var(--sp-5); row-gap: var(--sp-3);
+  margin: var(--sp-5) 0 var(--sp-4); padding: var(--sp-4);
+  background: var(--surface); border: 1px solid var(--line); border-radius: 20px;
+}
+.card-photo {
+  grid-area: photo; align-self: start; position: relative;
+  aspect-ratio: 1; border-radius: var(--r-lg); overflow: hidden;
+  background: var(--surface-sunk);
+}
+.card-photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.card-photo .card-ph {
+  width: 100%; height: 100%; display: grid; place-items: center;
+  font-size: 64px; font-weight: 800; color: var(--dim);
+}
+.card-plaques {
+  position: absolute; left: var(--sp-3); right: var(--sp-3); bottom: var(--sp-3);
+  display: flex; flex-wrap: wrap; gap: 6px;
+}
+.card-plaque {
+  height: 30px; display: inline-flex; align-items: center; padding: 0 var(--sp-3);
+  border-radius: var(--r-pill); background: #fff; color: var(--text);
+  font-size: 13px; font-weight: 600; box-shadow: 0 1px 4px rgba(0, 0, 0, .18);
+}
+.card-plaque--accent { background: var(--accent); color: #fff; }
+
+.card-info {
+  grid-area: info; min-width: 0;
+  display: flex; flex-direction: column; gap: var(--sp-3); padding-top: var(--sp-2);
+}
+.card-name {
+  display: flex; align-items: center; gap: 10px;
+  font-size: 26px; font-weight: 800; line-height: 1.2;
+}
+.card-name .plat { flex: none; }
+.card-name-t { min-width: 0; overflow-wrap: anywhere; }
+.card-open { margin-left: auto; flex: none; font-size: var(--fs-body); }
+.card-meta { color: var(--dim); font-size: var(--fs-body); }
+.card-meta b { color: var(--text); font-weight: 600; }
+.card-cats { font-size: var(--fs-meta); color: var(--text); }
+.card-cats a { color: inherit; }
+.card-cats a:hover { color: var(--accent-dark); text-decoration: underline; }
+.card-rank { color: var(--accent-dark); font-weight: 600; white-space: nowrap; }
+.card-sep { color: var(--dim); }
+/* Описание обычного канала — три строки, дальше многоточие. Полный текст
+   остаётся в разметке: обрезка только видом. */
+.card-desc {
+  margin: 0; line-height: var(--lh-body); overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+}
+
+/* Группы плиток. Ширина группы по числу плиток (`flex-grow` в разметке), а
+   не меньше её содержимого: цифра в плитке не переносится и не вылезает за
+   плитку. Не помещаются группы рядом — следующая уходит строкой ниже, плитки
+   не теряются и цифра не сжимается. */
+.card-groups {
+  grid-area: groups; align-self: start; min-width: 0;
+  display: flex; flex-wrap: wrap; gap: var(--sp-2);
+}
+.card-group {
+  flex: 1 1 0; min-width: min-content;
+  padding: var(--sp-3) var(--sp-4) 14px;
+  background: var(--surface-sunk); border-radius: var(--r-lg);
+}
+.card-group .ds-label { color: var(--accent-dark); }
+.card-group-row {
+  display: grid; grid-auto-flow: column;
+  grid-auto-columns: minmax(min-content, 1fr);
+  margin-top: var(--sp-2);
+}
+.card-tile { min-width: 0; padding: 0 var(--sp-3); }
+.card-tile:first-child { padding-left: 0; }
+.card-tile + .card-tile { border-left: 1px solid var(--line-soft); }
+.card-tile .v {
+  display: block; font-size: 22px; font-weight: 800; line-height: 1.15;
+  white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.card-tile .l { display: block; margin-top: 4px; font-size: var(--fs-meta); color: var(--dim); }
+.card-tile .s { display: block; font-size: 11.5px; }
+.card-spark { display: block; width: 100%; height: 30px; margin-top: 10px; }
+.card-spark-cap { display: block; font-size: 11px; color: var(--dim); }
+
+/* «О чём блог»: описание авторского блога крупной цитатой. */
+.card-about {
+  background: var(--surface); border: 1px solid var(--line); border-radius: 20px;
+  padding: var(--sp-6) var(--sp-6) var(--sp-5);
+}
+.card-about blockquote {
+  margin: var(--sp-3) 0 0; max-width: 60ch;
+  font-size: 22px; line-height: 1.4; font-weight: 700; overflow-wrap: anywhere;
+}
+.card-sign {
+  display: flex; align-items: center; gap: 10px; margin-top: var(--sp-5);
+  font-size: var(--fs-meta); color: var(--dim);
+}
+.card-sign img, .card-sign .card-ph {
+  width: 40px; height: 40px; flex: none; border-radius: 50%; object-fit: cover;
+  background: var(--surface-sunk);
+}
+.card-sign b { display: block; color: var(--text); font-size: var(--fs-body); }
+
+/* Основная колонка под первым блоком начинается вровень с правой: первая
+   панель без своего отступа сверху, какой бы из блоков ни встал первым. */
+.channel-main > :first-child { margin-top: 0; }
+
+/* «Чем выделяется блог»: фразы вывода и строка возвратов. */
+.card-conclusion { margin: var(--sp-3) 0 0; line-height: var(--lh-body); max-width: 75ch; }
+.card-returning {
+  margin: var(--sp-3) 0 0; padding: var(--sp-3) var(--sp-4);
+  border-radius: var(--r-md); background: var(--surface-sunk); line-height: 1.7;
+}
+.card-returning .r-lead, .card-returning .r-name { font-weight: 600; color: var(--text); }
+.card-returning .r-n { color: var(--accent-dark); font-weight: 600; white-space: nowrap; }
+.adv-ret { color: var(--accent-dark); font-weight: 600; }
+
+/* Справа от аватарки три группы в одну строку помещаются от окна шире
+   страницы (`--wrap` 1240 px, справа около 830 px) и не больше чем с семью
+   плитками (`card.TILES_BESIDE_MAX`): восьмая (ER) — и группы уходят под
+   аватарку и имя на всю ширину блока, `card--groups-below`. Окно уже — то же
+   самое при любом числе плиток: на 1024 справа оставалось бы около 620 px. */
+.card--groups-below { grid-template-rows: auto auto; grid-template-areas: "photo info" "groups groups"; }
+@media (max-width: 1240px) {
+  .card { grid-template-rows: auto auto; grid-template-areas: "photo info" "groups groups"; }
+}
+@media (max-width: 860px) {
+  .card-title { font-size: 26px; }
+  .card {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "photo" "info" "groups";
+  }
+  .card-photo { width: 100%; max-width: 360px; }
+  .card-name { font-size: 21px; }
+  .card-open { height: 34px; padding: 0 var(--sp-3); font-size: 13px; }
+  .card-groups { flex-direction: column; }
+  .card-group { min-width: 0; }
+  .card-about { padding: var(--sp-5) var(--sp-4); }
+  .card-about blockquote { font-size: 18px; }
+}
+/* На телефоне плитки группы переносятся строкой ниже, если в одну не лезут
+   (четыре плитки «Охвата» при ER): цифра остаётся целой. Разделители
+   заменены зазором — у перенесённой плитки линия слева висела бы в пустоте. */
+@media (max-width: 560px) {
+  .card-group-row { display: flex; flex-wrap: wrap; gap: var(--sp-3); }
+  .card-tile { flex: 1 1 0; min-width: min-content; padding: 0; }
+  .card-tile + .card-tile { border-left: 0; }
+  .card-tile .v { font-size: 20px; }
+}
+
 /* Раскрытие остальных 45 тематик в колонке фильтров — без JS (T-66). */
 .cats-more { margin-top: var(--sp-2); }
 .cats-more > summary { cursor: pointer; }

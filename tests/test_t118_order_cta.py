@@ -1,14 +1,14 @@
 """T-118: «Заказать рекламу» — первое действие карточки канала.
 
-До этой задачи единственной акцентной кнопкой в шапке была «Открыть канал»,
-а выход в WOWBlogger у основного канала жил только в правой колонке — на
-телефоне это последний блок страницы. Теперь выход стоит первым в шапке,
-у основного канала и у соседей одинаково, «Открыть канал» уходит в призрачные.
-Надпись одна на все три выхода (каталог, шапка, панель): «Заказать рекламу» —
-так действие названо на стороне WOWBlogger.
+До T-118 единственной акцентной кнопкой в шапке была «Открыть канал», а выход
+в WOWBlogger у основного канала жил только в правой колонке. T-118 поставила
+его первым в шапке. Надпись одна на все выходы (каталог, панель): «Заказать
+рекламу» — так действие названо на стороне WOWBlogger.
 
-Что из этого видно на первом экране телефона, pytest не видит: это проверяется
-глазами по DoD.
+Правка T-146 (PO 22.10): в первом блоке карточки кнопки заказа нет ни на
+компьютере, ни на телефоне — выход остаётся в правой колонке и в панели для
+телефона после «Чем выделяется». Тесты шапки переписаны под это правило: в
+первом блоке только «Открыть канал», соседи — вкладки без своей кнопки.
 """
 import re
 
@@ -18,7 +18,7 @@ from conftest import assert_only_allowed_scripts
 
 pytestmark = pytest.mark.integration
 
-ACTIONS = re.compile(r'<div class="actions">(.*?)</div>', re.S)
+CARD = re.compile(r'<section class="card(?: [^"]*)?" id="ch-\d+">(.*?)\n</section>', re.S)
 BUTTON = re.compile(r'<a class="btn([^"]*)"[^>]*href="([^"]*)"[^>]*>(.*?)</a>', re.S)
 INVITE_PANEL = re.compile(r'<div class="group invite-panel">(.*?)</div>', re.S)
 
@@ -27,76 +27,71 @@ def text_of(html: str) -> str:
     return " ".join(re.sub(r"<[^>]+>", " ", html).replace("\xa0", " ").split())
 
 
-def buttons_of(actions_html: str) -> list[tuple[str, str, str]]:
-    """Кнопки блока действий по порядку: (классы, адрес, видимый текст)."""
-    return [(cls.strip(), href, text_of(inner)) for cls, href, inner in BUTTON.findall(actions_html)]
+def buttons_of(html: str) -> list[tuple[str, str, str]]:
+    """Кнопки куска разметки по порядку: (классы, адрес, видимый текст)."""
+    return [(cls.strip(), href, text_of(inner)) for cls, href, inner in BUTTON.findall(html)]
 
 
-# ── шапка основного канала ───────────────────────────────────────────────────
+# ── первый блок карточки (T-146: без кнопки заказа) ─────────────────────────
 
-def test_order_button_is_the_first_action_of_the_channel_head(layer, client):
+def test_order_button_left_the_head_and_lives_in_the_panel(layer, client):
     layer.channel(1, "tg", "ordered", wowblogger_slug="ordered", blogger_id=77,
                   url="https://t.me/ordered", views_organic=22_200, views_ad=95_400)
     layer.go_live()
 
     body = client.get("/tg/ordered").text
-    actions = ACTIONS.search(body)
-    assert actions is not None
-    first, second = buttons_of(actions.group(1))[:2]
+    head = CARD.search(body).group(1)
+    assert buttons_of(head) == [("btn--ghost card-open", "https://t.me/ordered",
+                                 "Открыть канал")]
+    assert "wowblogger.ru" not in head and "order-btn" not in body
 
-    cls, href, text = first
-    assert "btn--primary" in cls
+    panel = INVITE_PANEL.search(body).group(1)
+    [(cls, href, text)] = buttons_of(panel)
     assert href.startswith("https://wowblogger.ru/bloggers/ordered?")
     assert "utm_term=card" in href and "utm_content=77" in href
-    assert text.startswith("Заказать рекламу")
-    assert "увидят до 95 тыс." in text          # тот же крючок, что в каталоге
-
-    cls, href, text = second
-    assert "btn--ghost" in cls and "btn--primary" not in cls
-    assert href == "https://t.me/ordered"
-    assert text == "Открыть канал"
+    assert text == "Заказать рекламу →"
+    assert "до 95 тыс." in text_of(panel)       # тот же крючок, что в каталоге
     assert_only_allowed_scripts(body, where=" (карточка канала)")
 
 
-def test_order_button_without_a_number_has_no_subline(layer, client):
+def test_head_without_a_number_has_no_order_button_either(layer, client):
     layer.channel(1, "tg", "silent", wowblogger_slug="silent",
                   url="https://t.me/silent", views_organic=None, views_ad=None, ads_30d=0)
     layer.go_live()
 
-    actions = ACTIONS.search(client.get("/tg/silent").text).group(1)
-    cls, _, text = buttons_of(actions)[0]
-    assert "btn--primary" in cls
-    assert text == "Заказать рекламу"
-    assert "увидят" not in actions
+    head = CARD.search(client.get("/tg/silent").text).group(1)
+    assert "Заказать рекламу" not in head
+    assert "увидят" not in head
 
 
 def test_channel_without_a_slug_keeps_only_the_ghost_open_button(layer, client):
     layer.channel(1, "tg", "orphan", wowblogger_slug=None, url="https://t.me/orphan")
     layer.go_live()
 
-    actions = ACTIONS.search(client.get("/tg/orphan").text).group(1)
-    assert buttons_of(actions) == [("btn--ghost", "https://t.me/orphan", "Открыть канал")]
-    assert "wowblogger.ru" not in actions
+    body = client.get("/tg/orphan").text
+    head = CARD.search(body).group(1)
+    assert buttons_of(head) == [("btn--ghost card-open", "https://t.me/orphan", "Открыть канал")]
+    assert "wowblogger.ru" not in body
 
 
 # ── соседняя площадка автора ─────────────────────────────────────────────────
 
-def test_sibling_head_orders_with_the_same_words(layer, client):
+def test_sibling_is_a_tab_without_its_own_order_button(layer, client):
+    """T-146: соседа на карточке нет блоком, значит нет и его кнопки заказа:
+    закажут на его собственной странице, куда ведёт вкладка."""
     layer.channel(1, "tg", "main_one", wowblogger_slug="author", blogger_id=5,
                   url="https://t.me/main_one", views_ad=95_400)
-    layer.channel(2, "vk", "side_one", wowblogger_slug="author", blogger_id=5,
+    layer.channel(2, "vk", "side_one", wowblogger_slug="author-vk", blogger_id=5,
                   url="https://vk.com/side_one", views_ad=None, views_organic=None, ads_30d=0)
     layer.sibling(1, 2)
     layer.sibling(2, 1)
     layer.go_live()
 
     body = client.get("/tg/main_one").text
-    heads = ACTIONS.findall(body)
-    assert len(heads) == 2
-    own, sibling = (buttons_of(h) for h in heads)
-    assert own[0][2].startswith("Заказать рекламу") and "btn--primary" in own[0][0]
-    assert sibling[0][2] == "Заказать рекламу" and "btn--primary" in sibling[0][0]
-    assert [t for _, _, t in sibling] == ["Заказать рекламу", "Открыть канал", "Страница канала →"]
+    assert "author-vk" not in body
+    assert 'href="/vk/side_one"' in body
+    assert "Страница канала →" not in body
+    assert body.count("Заказать рекламу") == 2           # панель и её копия для телефона
     assert "Разместить рекламу в WOWBlogger" not in body
 
 

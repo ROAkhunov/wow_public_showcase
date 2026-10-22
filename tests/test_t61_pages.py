@@ -94,9 +94,12 @@ def test_channel_without_history_has_no_chart(layer, client):
     plain = client.get("/tg/no_history").text
     charted = client.get("/tg/with_history").text
     assert "<svg" not in plain
-    assert "Динамика подписчиков" not in plain
     assert "<svg" in charted
-    assert "Динамика подписчиков" in charted
+    # T-146: график — мини-линия в группе «Аудитория», панели «Динамика
+    # подписчиков» больше нет.
+    assert 'class="card-spark"' not in plain
+    assert 'class="card-spark"' in charted
+    assert "Динамика подписчиков" not in charted
 
 
 def test_individual_advertiser_shows_requisites_without_a_name(layer, client):
@@ -198,8 +201,10 @@ def test_catalog_shows_when_the_last_post_was(layer, client):
                   last_post_at=date(2026, 8, 9))
     layer.go_live()
 
-    for path in ("/", "/tg/example_channel"):
-        assert "9 августа 2026" in client.get(path).text, path
+    assert "9 августа 2026" in client.get("/").text
+    # T-146: на карточке подстрочник только у «Рекламных постов» (вид M2),
+    # дата последнего поста видна по ленте ниже, отдельной строкой её нет.
+    assert "9 августа 2026" not in client.get("/tg/example_channel").text
 
 
 def test_platform_and_category_sections(layer, client):

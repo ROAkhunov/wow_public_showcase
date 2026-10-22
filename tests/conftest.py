@@ -416,6 +416,27 @@ class Layer:
         row.update(kw)
         self._insert("landing_fact", row)
 
+    # ── T-146: место в подборках и вывод карточки ────────────────────────
+    def place(self, channel_id: int, *, platform: str = "tg", slug: str = "",
+              city: str = "", rank: int = 1, total: int = 10, compare: bool = False):
+        """Место канала в подборке: тематика (`slug`) или город (`city`)."""
+        self._insert("channel_place", dict(
+            channel_id=channel_id, platform=platform, category_slug=slug, city_slug=city,
+            rank=rank, total=total, compare=compare))
+
+    def fact(self, channel_id: int, rank: int, kind: str, tenths: int):
+        """Фраза вывода карточки: kind views, posts, ads; tenths 7–10."""
+        self._insert("channel_fact", dict(channel_id=channel_id, rank=rank, kind=kind,
+                                          tenths=tenths))
+
+    def drop_card(self):
+        """Схема, собранная до T-146: ни мест, ни вывода, ни новых колонок."""
+        self.drop("channel_fact", "channel_place")
+        with self.conn.cursor() as cur:
+            cur.execute(f'ALTER TABLE "{self.schema}".channel DROP COLUMN adv_returning, '
+                        "DROP COLUMN posts_week, DROP COLUMN family_subscribers")
+            cur.execute(f'ALTER TABLE "{self.schema}".channel_advertiser DROP COLUMN visits')
+
     def drop(self, *tables: str):
         """Схема, собранная до T-160.1: этих таблиц в ней нет."""
         with self.conn.cursor() as cur:
