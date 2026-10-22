@@ -53,6 +53,7 @@
     · test_t66_layout: кнопка соседа в его шапке → T-146 п. 2.1;
     · test_t68_3_channel_page: оглавление площадок двумя вставками (6 тестов) → T-146 п. 2.1,
       вкладки;
+    · test_t91_utm: ссылка соседа в WOW ушла вместе с блоком соседа (PO 22.10, вид M2);
     · test_t73_sticky_side, test_t155_forms: якоря «Ещё» и «Сообщить» (#post-21, #post-11 на
       первой) → T-146 п. 2.6, отменяет T-108 и T-155 в части номеров постов;
     · test_t142_adv_caption, test_t145_ga: редакция политики от 30.09 → T-146 п. 2.7.
@@ -62,7 +63,7 @@
 Файлы: 12 (app/card.py новый, app/db.py, app/main.py, app/chart.py, app/settings.py,
   app/templates/channel.html, app/templates/privacy.html, app/templates/_sites_nav.html
   удалён, design-system/components.css, docs/showcase-spec-live-site.md, tests/layer.sql,
-  tests/conftest.py) + 15 тестов + CHANGELOG.log
+  tests/conftest.py) + 16 тестов + CHANGELOG.log
 
 2026-10-21 — T-160.1: срез без подписи при пустых подписчиках, имя канала без пробелов по краям
 Задача: поправить две ошибки текста блока «Что в подборке», найденные на живых страницах после

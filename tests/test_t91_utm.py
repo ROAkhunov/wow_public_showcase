@@ -80,10 +80,10 @@ def test_catalog_button_carries_list(layer, client):
 
 @pytest.mark.integration
 def test_every_link_on_the_channel_page_carries_card(layer, client):
-    """Кнопок на странице канала две: правая колонка и блок соседней площадки.
+    """Ссылки в WOW на странице канала ведут только на его собственный слаг.
 
-    Блогер у них один, поэтому `utm_content` совпадает — в отчёте эти переходы
-    неразличимы, и это свойство данных, а не недосмотр меток.
+    Соседняя площадка того же блогера видна лишь вкладкой-ссылкой на свою
+    страницу (T-146 п. 2.1, вид M2), её кнопка в WOW ушла вместе с её блоком.
     """
     layer.channel(1, "tg", "main_channel", blogger_id=4211,
                   blogger_has_siblings=True, wowblogger_slug=SLUG)
@@ -93,12 +93,14 @@ def test_every_link_on_the_channel_page_carries_card(layer, client):
     layer.sibling(2, 1)
     layer.go_live()
 
-    links = hrefs_to_wow(client.get("/tg/main_channel").text)
+    body = client.get("/tg/main_channel").text
+    links = hrefs_to_wow(body)
     assert links, "на странице канала должна быть хотя бы одна ссылка в WOW"
     for url in links:
         assert marks(url)["utm_term"] == "card", url
         assert marks(url)["utm_content"] == "4211", url
-    assert {urlparse(u).path for u in links} == {f"/bloggers/{SLUG}", "/bloggers/sosed-slug"}
+    assert {urlparse(u).path for u in links} == {f"/bloggers/{SLUG}"}
+    assert "sosed-slug" not in body
 
 
 @pytest.mark.integration
