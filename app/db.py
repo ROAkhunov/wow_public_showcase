@@ -656,6 +656,28 @@ class Showcase:
             """, params + [limit])
             return cur.fetchall()
 
+    # ── состояние отправителя IndexNow (T-163) ───────────────────────────
+    def indexnow_state(self) -> tuple[str, set[str]] | None:
+        """Схема и адреса прошлой удачной отправки; None, если её не было.
+
+        Живёт в `public` и от живой схемы не зависит: сравнивается новый
+        открытый состав с прошлым, а прошлая схема к этому часу уже снесена.
+        """
+        with self._raw_cursor() as cur:
+            cur.execute("SELECT schema_name, urls FROM public.indexnow_state")
+            row = cur.fetchone()
+        return (row["schema_name"], set(row["urls"])) if row else None
+
+    def save_indexnow_state(self, schema: str, urls: list[str]) -> None:
+        with self._raw_cursor() as cur:
+            cur.execute("""
+                INSERT INTO public.indexnow_state (id, schema_name, urls, sent_at)
+                VALUES (TRUE, %s, %s, now())
+                ON CONFLICT (id) DO UPDATE
+                SET schema_name = EXCLUDED.schema_name, urls = EXCLUDED.urls,
+                    sent_at = EXCLUDED.sent_at
+            """, (schema, sorted(urls)))
+
     # ── sitemap ──────────────────────────────────────────────────────────
     def channels_total(self) -> int:
         with self._cursor() as (cur, _):

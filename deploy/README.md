@@ -105,6 +105,47 @@ systemctl enable --now wow-showcase-report-sender.timer
 10 8 * * * /opt/wow_public_showcase/deploy/backup-public-schema.sh >> /var/log/showcase_backup.log 2>&1
 ```
 
+## IndexNow для Яндекса (T-163)
+
+Раз в час `deploy/indexnow_sender.py` сверяет живую схему дампа с прошлой удачной отправкой. Схема
+та же — ничего не шлёт. Новая — шлёт на `https://yandex.com/indexnow` адреса, которые появились в
+карте сайта, и те, что из неё ушли. Первый запуск шлёт весь открытый состав. Отказ (403, 422, 429,
+сеть) — `warning` с кодом и телом, состояние не сохраняется, следующий час повторит всё. Дамп без
+отметки открытых карточек (`index_grp`) — ничего не шлёт, `warning`.
+
+1. Таблица состояния, до кода:
+
+   ```bash
+   psql "$SHOWCASE_DSN" -f deploy/migrations/2026-10-22_t163_indexnow_state.sql
+   ```
+
+2. Ключ: 8–128 знаков `[a-zA-Z0-9-]`, в git его нет. Сгенерировать и дописать в `.env`:
+
+   ```bash
+   echo "SHOWCASE_INDEXNOW_KEY=$(python3 -c 'import secrets; print(secrets.token_hex(16))')" >> /opt/wow_public_showcase/.env
+   systemctl restart wow-showcase
+   curl -s https://fomobase.ru/$(grep -oP '^SHOWCASE_INDEXNOW_KEY=\K.*' /opt/wow_public_showcase/.env).txt
+   ```
+
+   Витрина отдаёт ключ по `/<ключ>.txt` (`text/plain`, тело равно ключу). Переменной нет или она не
+   по формату — маршрута нет, `/<ключ>.txt` отвечает 404, отправитель молчит с `warning`.
+
+3. Таймер:
+
+   ```bash
+   cp deploy/wow-showcase-indexnow.service deploy/wow-showcase-indexnow.timer /etc/systemd/system/
+   systemctl daemon-reload
+   systemctl enable --now wow-showcase-indexnow.timer
+   journalctl -u wow-showcase-indexnow -n 20
+   ```
+
+   Итог каждого запуска одной строкой `info`: схема, новых, убранных, партий, коды ответов.
+
+**Смена ключа.** Новый ключ в `.env`, `systemctl restart wow-showcase`. Старый `/<ключ>.txt` ещё до
+часа отдаётся из кэша nginx (200 кэшируется на час), сбросить сразу — `rm -rf
+/var/cache/nginx/fomobase/*`. Переотправлять адреса со сменой ключа не нужно; если нужно, `DELETE
+FROM public.indexnow_state`, и следующий запуск пошлёт весь состав как первый.
+
 ## Файл подтверждения прав против catch-all
 
 В приложении есть маршрут `/{platform}`, который отвечает на любой односегментный адрес. Файл

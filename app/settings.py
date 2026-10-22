@@ -5,8 +5,15 @@
 **включён**, то есть сайт закрыт. Забыть выставить переменную и открыть витрину
 поисковику до согласования с заказчиком таким образом нельзя.
 """
+import logging
 import os
+import re
 from dataclasses import dataclass
+
+log = logging.getLogger("showcase")
+
+#: формат ключа IndexNow по протоколу: 8–128 знаков из латиницы, цифр и `-`.
+INDEXNOW_KEY = re.compile(r"[a-zA-Z0-9-]{8,128}")
 
 PLATFORMS = ("tg", "vk", "max", "yt")
 
@@ -45,6 +52,9 @@ class Settings:
     sitemap_chunk: int = 45_000
     pool_min: int = 1
     pool_max: int = 8
+    #: ключ IndexNow (T-163): витрина отдаёт его по `/<ключ>.txt`, отправитель
+    #: шлёт с ним адреса Яндексу. Нет ключа — нет ни маршрута, ни отправки.
+    indexnow_key: str | None = None
 
 
 def from_env() -> Settings:
@@ -58,4 +68,22 @@ def from_env() -> Settings:
         noindex=os.getenv("SHOWCASE_NOINDEX", "1") not in ("0", "false", "False", ""),
         avatar_base=os.getenv("SHOWCASE_AVATAR_BASE", "/avatars"),
         site_origin=os.getenv("SHOWCASE_ORIGIN", "https://fomobase.ru"),
+        indexnow_key=indexnow_key(os.getenv("SHOWCASE_INDEXNOW_KEY")),
     )
+
+
+def indexnow_key(raw: str | None) -> str | None:
+    """Ключ IndexNow из окружения или None.
+
+    Ключ не по формату протокола Яндекс всё равно отвергнет, поэтому он
+    считается отсутствующим: маршрута `/<ключ>.txt` нет, отправитель молчит.
+    Сайт из-за опечатки в `.env` не падает, но об этом warning.
+    """
+    if not raw:
+        return None
+    raw = raw.strip()
+    if not INDEXNOW_KEY.fullmatch(raw):
+        log.warning("SHOWCASE_INDEXNOW_KEY не по формату IndexNow (8–128 знаков "
+                    "[a-zA-Z0-9-]) — ключа нет, IndexNow выключен")
+        return None
+    return raw

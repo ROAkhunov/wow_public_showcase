@@ -10,7 +10,6 @@
 from __future__ import annotations
 
 import logging
-import re
 import threading
 from contextlib import asynccontextmanager
 from datetime import timezone
@@ -33,6 +32,10 @@ from app.db import Page, Showcase, ShowcaseUnavailable, pages_in
 from app.links import wow_url
 from app.query import FLAGS, RANGES, SORT_NAMES, SORTS, Filters, parse
 from app.settings import PLATFORM_CODES, PLATFORM_NAMES, PLATFORMS, Settings, from_env
+from app.sitemap import (ADULT_CATEGORY, CITY_PLATFORMS, HUB_URL, MIN_LANDING_CHANNELS,
+                         build_section_map, category_url, channel_path, city_pages,
+                         city_totals, city_url, file_group, file_rows, group_files,
+                         section_paths)
 
 ROOT = Path(__file__).resolve().parent.parent
 ASSETS_DIR = ROOT / "design-system"
@@ -54,54 +57,8 @@ PUBLIC_ASSETS = ("index.css", "tokens.css", "components.css", "fonts/fonts.css",
 #: (T-66, разбор скриншотов PO 23.08).
 CATEGORIES_PINNED = 12
 
-#: с какого числа каналов у пары «площадка + тематика» заводится собственная
-#: посадочная страница (T-83). Замер на проде 04.09: пар с данными 157, из них
-#: 132 переваливают этот порог. Ниже порога страница была бы тонкой, а таких
-#: краулеру лучше не показывать вовсе — адрес отвечает 404.
-#: Тот же порог у страницы тематики без площадки (T-156): ниже него страница
-#: открывается людям по ссылке из карточки, но идёт с `noindex, follow` и в
-#: карту сайта не попадает. На дампе 08.10 у 12 тематик из 60 меньше десяти
-#: каналов, у семи ровно один.
-MIN_LANDING_CHANNELS = 10
-
 #: сколько похожих каналов стоит в подвале карточки.
 SIMILAR_LIMIT = 8
-
-#: 18+ — тематика со слагом `18` (T-160). Её подборки открываются людям, но идут
-#: с `noindex, follow` и в карту разделов не попадают; карточки 18+ закрывает
-#: сборщик (`index_grp` у них всегда пуст).
-ADULT_CATEGORY = "18"
-
-#: номера файлов карты карточек (T-160). Номер закреплён за группой, чтобы файл
-#: не менял смысл от волны к волне: 1–4 — first на tg, vk, max, yt, 5 — indexed,
-#: волна wave-<N> — под номером N + 4. Таблица номеров — `deploy/README.md`.
-FIRST_FILES = ("tg", "vk", "max", "yt")
-INDEXED_FILE = 5
-WAVE_FILE_SHIFT = 4
-_WAVE = re.compile(r"wave-([2-9]|[1-9][0-9]+)")
-
-
-def file_group(number: int) -> tuple[str, str | None] | None:
-    """Группа и площадка файла карты по его номеру."""
-    if 1 <= number <= len(FIRST_FILES):
-        return "first", FIRST_FILES[number - 1]
-    if number == INDEXED_FILE:
-        return "indexed", None
-    if number > INDEXED_FILE:
-        return f"wave-{number - WAVE_FILE_SHIFT}", None
-    return None
-
-
-def group_files(state) -> list[int]:
-    """Номера файлов непустых групп по порядку: пустая группа в индекс карты не
-    идёт, её номер отвечает 404."""
-    numbers = [n for n, platform in enumerate(FIRST_FILES, start=1)
-               if state.size("first", platform)]
-    if state.size("indexed"):
-        numbers.append(INDEXED_FILE)
-    waves = {int(m.group(1)) for m in (_WAVE.fullmatch(g) for g, _ in state.counts) if m}
-    return numbers + [n + WAVE_FILE_SHIFT for n in sorted(waves)]
-
 
 #: страницы города (T-134): заголовок по площадкам, `{}` это город в
 #: родительном падеже. Порядок ключей задаёт и выбор площадки при
@@ -115,9 +72,9 @@ CITY_TEXTS = {
 }
 
 
-#: площадки, у которых есть городские страницы; по ним же общая страница
-#: города `/city/<slug>` (T-137).
-CITY_PLATFORMS = tuple(CITY_TEXTS)
+# Площадки городских страниц (`CITY_PLATFORMS`) живут в `app.sitemap`: по ним
+# отбираются подборки карты. Заголовки выше обязаны покрывать ровно их.
+assert tuple(CITY_TEXTS) == CITY_PLATFORMS
 
 #: сколько городов стоит в колонке фильтров без раскрытия «Показать все»
 #: (T-137). Остальные под `details`, по алфавиту, с поиском.
@@ -125,7 +82,6 @@ CITIES_PINNED = 10
 
 
 #: страница «Все подборки» (T-160.1): ссылки ровно на подборки карты разделов.
-HUB_URL = "/podborki"
 HUB_NAME = "Все подборки"
 
 #: сколько карточек тематик и городов видно на «Все подборки» без «Ещё»:
@@ -145,36 +101,6 @@ def city_crumb(name: str) -> str:
     """Город в крошках: «г. Уфа», если в имени меньше четырёх букв."""
     letters = sum(ch.isalpha() for ch in name)
     return f"г. {name}" if letters < CRUMB_MIN_LETTERS else name
-
-
-def city_url(slug: str, platform: str | None = None) -> str:
-    base = f"/city/{quote(slug, safe='')}"
-    return f"{base}/{platform}" if platform else base
-
-
-def city_pages(rows: list[dict]) -> list[dict]:
-    """Пары «площадка + город», у которых есть своя страница: площадка из
-    тех, что умеет витрина, и местных каналов не меньше порога посадочной."""
-    return [r for r in rows
-            if r["platform"] in CITY_TEXTS and r["channels"] >= MIN_LANDING_CHANNELS]
-
-
-def city_totals(rows: list[dict]) -> dict[str, dict]:
-    """Города с цифрами по площадкам общей страницы (T-137).
-
-    Строки «все площадки» у города в дампе нет, поэтому сумма складывается из
-    пар tg, vk, max. `city_section` считается сборщиком по тем же местным
-    каналам, что и порог страницы, так что сумма с ним сходится.
-    """
-    out: dict[str, dict] = {}
-    for r in rows:
-        if r["platform"] not in CITY_PLATFORMS:
-            continue
-        city = out.setdefault(r["city_slug"], {"slug": r["city_slug"], "name": r["name"],
-                                               "channels": 0, "platforms": 0})
-        city["channels"] += r["channels"]
-        city["platforms"] += 1 if r["channels"] else 0
-    return out
 
 
 def alphabetical(city: dict) -> str:
@@ -258,7 +184,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                  platform_codes=PLATFORM_CODES, platforms=PLATFORMS,
                                  city_platforms=CITY_PLATFORMS, max_back=rep.MAX_BACK,
                                  settings=settings, wow_url=wow_url, tx=tx,
-                                 hub_url=HUB_URL)
+                                 hub_url=HUB_URL, channel_path=channel_path)
     app.state.templates = templates
 
     @asynccontextmanager
@@ -486,9 +412,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         row = app.state.db.section("", slug)
         return bool(row) and row["channels"] >= MIN_LANDING_CHANNELS
 
-    def category_url(slug: str, platform: str) -> str:
-        return f"/category/{quote(slug, safe='')}/{platform}"
-
     # Карта разделов на схему (T-160.1): схема после сборки не меняется, а
     # нужна карта крошкам каждой подборки. Держим только боевую схему.
     section_maps: dict[str, dict] = {}
@@ -501,8 +424,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         ссылка с них ведёт только на адрес из карты. Каждая подборка —
         `kind` (platform, category, pair, city_pair, city), `url`, `channels`
         и ключ: `platform`, `slug`, `city`. Главная в список не входит, есть ли
-        она в карте — `root`. Тот же отбор повторяет сборщик, считая первые
-        страницы подборок: правка здесь — правка там (`_index_sections_sql`,
+        она в карте — `root`. Отбор живёт в `app.sitemap` (T-163), его же
+        берёт отправитель IndexNow. Тот же отбор повторяет сборщик, считая первые
+        страницы подборок: правка там — правка в сборщике (`_index_sections_sql`,
         T-160). Страница «Все подборки» подборкой не считается.
 
         Считается один раз на схему дампа: полные выборки `section` и
@@ -513,7 +437,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             known = section_maps.get(schema)
         if known is not None:
             return known
-        made = build_section_map()
+        made = build_section_map(app.state.db)
         # Пока карта считалась, боевая схема могла смениться ротацией: тогда
         # карта уже не той схемы и в кэш под старым именем не идёт.
         if app.state.db.build().schema == schema:
@@ -521,40 +445,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 section_maps.clear()
                 section_maps[schema] = made
         return made
-
-    def build_section_map() -> dict:
-        rows = app.state.db.sections()
-        root = any(r["platform"] == "" and r["category_slug"] == "" and r["channels"]
-                   for r in rows)
-        entries = []
-        for row in rows:
-            platform, slug, count = row["platform"], row["category_slug"], row["channels"]
-            # Пустой раздел в карту не идёт: приглашать краулера на пустую
-            # страницу незачем. Подборки 18+ тоже (T-160): они вне индекса.
-            if not count or slug == ADULT_CATEGORY:
-                continue
-            item = dict(platform=platform, slug=slug, city="", channels=count,
-                        name=row.get("category_name"))
-            if platform and not slug:
-                entries.append(dict(item, kind="platform", url=f"/{platform}"))
-            elif slug and not platform and count >= MIN_LANDING_CHANNELS:
-                entries.append(dict(item, kind="category",
-                                    url=f"/category/{quote(slug, safe='')}"))
-            elif slug and platform and count >= MIN_LANDING_CHANNELS:
-                entries.append(dict(item, kind="pair", url=category_url(slug, platform)))
-        # Города (T-134): только пары с собственной страницей.
-        city_rows = app.state.db.city_sections()
-        entries += [dict(kind="city_pair", url=city_url(r["city_slug"], r["platform"]),
-                         platform=r["platform"], slug="", city=r["city_slug"],
-                         channels=r["channels"], name=r["name"])
-                    for r in city_pages(city_rows)]
-        # Общая страница города (T-137), кроме городов с каналами на одной
-        # площадке: её список совпадает со страницей этой площадки.
-        entries += [dict(kind="city", url=city_url(c["slug"]), platform="", slug="",
-                         city=c["slug"], channels=c["channels"], name=c["name"])
-                    for c in sorted(city_totals(city_rows).values(), key=lambda c: c["slug"])
-                    if c["channels"] >= MIN_LANDING_CHANNELS and c["platforms"] > 1]
-        return dict(root=root, entries=entries, sections=rows, city_rows=city_rows)
 
     def page_texts(kind: str, page: Page, build, numbers: dict | None, *,
                    platform: str | None, category: str | None,
@@ -846,6 +736,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # ── краулер ──────────────────────────────────────────────────────────
     # Регистрируются до `/{platform}`: маршруты разбираются по порядку, и
     # каталог-заглушка перехватил бы и robots.txt, и карту сайта.
+    # Ключ IndexNow (T-163): Яндекс сверяет его по `/<ключ>.txt`. Ключа в
+    # окружении нет — маршрута нет, и любой `/<x>.txt` как прежде уходит в
+    # `/{platform}` и отвечает 404.
+    if settings.indexnow_key:
+        key = settings.indexnow_key
+
+        @app.get(f"/{key}.txt", response_class=PlainTextResponse)
+        def indexnow_key():
+            return PlainTextResponse(key)
+
     @app.get("/robots.txt", response_class=PlainTextResponse)
     def robots(request: Request):
         # ShapBot (T-156): 30 тысяч запросов в час, не поисковик, robots.txt
@@ -899,11 +799,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Подборки одним списком с «Все подборки» (T-160.1): ни одной ссылки
         # оттуда вне карты. Сама она в карте второй, после главной; число
         # подборок (`build_meta.index_sections`, T-160) её не считает.
-        sections = section_map()
-        urls = ["/"] if sections["root"] else []
-        if sections["entries"]:
-            urls.append(HUB_URL)
-        urls += [e["url"] for e in sections["entries"]]
+        # Список путей общий с отправителем IndexNow (T-163, `app.sitemap`).
+        urls = section_paths(section_map())
         # `lastmod` у разделов нет (T-160): он был датой сборки у всех сразу и
         # каждое утро объявлял, что изменился весь сайт.
         xml = app.state.templates.get_template("sitemap_sections.xml").render(
@@ -928,7 +825,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 log.warning("карта сайта: в группе %s%s карточек %d, больше предела файла "
                             "%d — файл обрезан", group[0],
                             f" {group[1]}" if group[1] else "", size, settings.sitemap_chunk)
-            rows = app.state.db.sitemap_group(*group, limit=settings.sitemap_chunk)
+            rows = file_rows(app.state.db, state, n, settings.sitemap_chunk)
         else:
             if n > sitemap_chunks():
                 return not_found(request, "Такого файла карты сайта нет")
