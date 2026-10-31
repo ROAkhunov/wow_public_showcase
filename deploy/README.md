@@ -11,7 +11,7 @@
 | Настройки | `/opt/wow_public_showcase/.env`, права `600`, в git не едет |
 | Сервис | `wow-showcase.service`, uvicorn на `127.0.0.1:8502`, 2 воркера, `Restart=always` |
 | nginx | `/etc/nginx/sites-available/fomobase.ru`, зона кэша в `/etc/nginx/conf.d/fomobase-cache.conf` |
-| Кэш | `/var/cache/nginx/fomobase`, до 2 ГБ, страница живёт час |
+| Кэш | `/var/cache/nginx/fomobase`, до 10 ГБ, страница живёт 26 часов, сбрасывает и прогревает `wow-showcase-cache.timer` (T-147) |
 | Сертификат | `/etc/letsencrypt/live/fomobase.ru`, `fomobase.ru` и `www`, продлевает `certbot.timer` |
 | Файлы подтверждения прав | `/var/www/fomobase/` — `yandex_*.html`, `google*.html` |
 | Аватарки | отдаются из `/opt/datacollector/data/avatars` как есть, ACL `u:www-data:--x` на `/opt/datacollector` |
@@ -25,11 +25,14 @@ systemctl restart wow-showcase && systemctl is-active wow-showcase
 curl -s -o /dev/null -w '%{http_code}\n' https://fomobase.ru/
 ```
 
-Кэш nginx после выкатки держит старые страницы до часа. Сбросить, если правка касается вёрстки:
+Кэш nginx после выкатки держит старые страницы до 26 часов. Правка вёрстки или смена `.env` —
+сбросить и прогреть руками, без сверки схемы:
 
 ```bash
-rm -rf /var/cache/nginx/fomobase/* && systemctl reload nginx
+systemctl start wow-showcase-cache-force && journalctl -u wow-showcase-cache-force -n 5
 ```
+
+Команда ждёт конца прогрева (~17 тыс. адресов). Идёт плановый прогрев — сначала дождётся его.
 
 ## Две вещи, которые легко сломать
 
@@ -57,7 +60,7 @@ venv/bin/python -m showcase.index_open wave --grp wave-2 --wowblogger --dry-run 
 venv/bin/python -m showcase.index_open stats
 ```
 
-Карточки откроются со следующей сборки дампа (09:30), плюс до часа кэша nginx.
+Карточки откроются со следующей сборки дампа (09:30), плюс до 5 минут до сброса кэша nginx (T-147).
 
 Файл карты на группу, номер закреплён за группой и не меняется от волны к волне:
 
@@ -142,9 +145,49 @@ systemctl enable --now wow-showcase-report-sender.timer
    Итог каждого запуска одной строкой `info`: схема, новых, убранных, партий, коды ответов.
 
 **Смена ключа.** Новый ключ в `.env`, `systemctl restart wow-showcase`. Старый `/<ключ>.txt` ещё до
-часа отдаётся из кэша nginx (200 кэшируется на час), сбросить сразу — `rm -rf
-/var/cache/nginx/fomobase/*`. Переотправлять адреса со сменой ключа не нужно; если нужно, `DELETE
-FROM public.indexnow_state`, и следующий запуск пошлёт весь состав как первый.
+26 часов отдаётся из кэша nginx, сбросить сразу — `systemctl start wow-showcase-cache-force`.
+Переотправлять адреса со сменой ключа не нужно; если нужно, `DELETE FROM public.indexnow_state`, и
+следующий запуск пошлёт весь состав как первый.
+
+## Кэш до следующей сборки и прогрев (T-147)
+
+Страница со статусом 200 живёт в кэше 26 часов (`proxy_cache_valid 200 26h`, `inactive=26h`,
+`max_size=10g`): сутки до следующей сборки плюс запас. Кэшируются все нефильтрованные страницы, и
+открытые для индекса, и закрытые `noindex`. Фильтры и `back=` кэш обходят, как раньше.
+
+Сбрасывает кэш не срок, а `deploy/cache_warmup.py`. Таймер раз в 5 минут сверяет живую схему
+`public.build_meta` с файлом `/var/lib/wow-showcase/cache_schema`. Схема та же — ничего. Новая или
+файла нет — удаляет файлы в `/var/cache/nginx/fomobase` (каталоги уровней, владелец `www-data` и
+права 700 остаются, T-157), пишет схему в файл и обходит все адреса из вложенных карт `sitemap.xml`:
+nginx на `127.0.0.1:443`, `Host: fomobase.ru`, User-Agent `FomobaseWarmup/1.0`, два потока. Без
+`reload nginx`: на удалённый файл nginx отвечает MISS (проверено на nginx 1.24). Итог одной строкой в
+журнале: адресов, не-200, минут.
+
+Ключи удалённых файлов остаются в памяти зоны до `inactive`. Через 26 часов после сброса менеджер
+кэша убирает те, что никто не запросил заново, и на каждый пишет в `/var/log/nginx/error.log`
+строку `[crit] unlink() ... failed (2: No such file or directory)`. Это ожидаемо и безвредно.
+
+Живой схемы нет или база недоступна — `warning`, кэш не трогается, в том числе с `--force`.
+Алерт в `/opt/scripts/notify.sh --tag showcase` и `warning`: не удался сброс (схема не записана,
+через 5 минут повтор), не прочиталась карта сайта или не-200 больше 1 % адресов (схема уже
+записана, повторного сброса не будет).
+
+Плановый (`wow-showcase-cache`) и ручной (`wow-showcase-cache-force`, `--force`) запуск берут один
+замок `/var/lib/wow-showcase/cache.lock`, два прогрева разом не идут.
+
+Установка, после правки nginx (`nginx -t`, `systemctl reload nginx`):
+
+```bash
+cp deploy/wow-showcase-cache.service deploy/wow-showcase-cache.timer \
+   deploy/wow-showcase-cache-force.service /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now wow-showcase-cache.timer
+journalctl -u wow-showcase-cache -n 20
+```
+
+На проде в `/etc/nginx/sites-available/fomobase.ru` и `/etc/nginx/conf.d/fomobase-cache.conf` стоит
+T-42 (классы клиентов, лимиты `fb_*`, свой лог), которого здесь нет. Файлы отсюда на прод не
+копируются, правятся строки `proxy_cache_path ... max_size= inactive=` и `proxy_cache_valid 200`.
 
 ## Файл подтверждения прав против catch-all
 

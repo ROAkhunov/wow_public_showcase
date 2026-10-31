@@ -1,0 +1,13 @@
+[Unit]
+Description=WOW Public Showcase — nginx cache reset and warmup on dump change (T-147)
+After=network.target postgresql.service nginx.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/wow_public_showcase
+# /var/lib/wow-showcase: файл cache_schema (схема, под которую кэш сброшен) и
+# замок cache.lock, общий с wow-showcase-cache-force: два прогрева разом не идут,
+# второй ждёт первого.
+StateDirectory=wow-showcase
+ExecStart=/usr/bin/flock /var/lib/wow-showcase/cache.lock /opt/wow_public_showcase/venv/bin/python3 deploy/cache_warmup.py
+EnvironmentFile=/opt/wow_public_showcase/.env

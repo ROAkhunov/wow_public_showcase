@@ -1,0 +1,13 @@
+[Unit]
+Description=WOW Public Showcase — forced nginx cache reset and warmup (T-147)
+After=network.target postgresql.service nginx.service
+
+# Без таймера: запуск после выкатки вёрстки или смены .env,
+#   systemctl start wow-showcase-cache-force
+# Замок общий с плановым wow-showcase-cache: идёт прогрев — ждёт его конца.
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/wow_public_showcase
+StateDirectory=wow-showcase
+ExecStart=/usr/bin/flock /var/lib/wow-showcase/cache.lock /opt/wow_public_showcase/venv/bin/python3 deploy/cache_warmup.py --force
+EnvironmentFile=/opt/wow_public_showcase/.env
