@@ -32,6 +32,16 @@ class ShowcaseUnavailable(RuntimeError):
     """Боевой схемы нет: дамп ни разу не собирался или указатель пуст."""
 
 
+class ShowcaseBusy(RuntimeError):
+    """Все соединения с базой витрины заняты дольше, чем запрос готов ждать.
+
+    Отвечать на это надо 503 с Retry-After, а не 500: на всплеске краулеров
+    (17.12.2026: ClaudeBot до ~660 запросов в минуту) страницы одновременно
+    рисуется больше, чем соединений в пуле, и робот должен вернуться позже,
+    а не записать страницу в сломанные.
+    """
+
+
 @dataclass(frozen=True)
 class IndexState:
     """Состав индекса боевой схемы (T-160): открытые карточки по группам.
@@ -127,8 +137,15 @@ def pages_in(total: int, size: int) -> int:
 
 
 class Showcase:
-    def __init__(self, dsn: str, pool_min: int = 1, pool_max: int = 8):
+    def __init__(self, dsn: str, pool_min: int = 1, pool_max: int = 8,
+                 pool_wait: float = 10.0):
         self._pool = psycopg2.pool.ThreadedConnectionPool(pool_min, pool_max, dsn)
+        # Пул psycopg2 не ждёт: соединения кончились — сразу PoolError, то есть
+        # пятисотка. Страницы рисуются в пуле потоков (до 40 на процесс), а
+        # соединений меньше, поэтому вход в пул сторожит семафор на pool_max:
+        # лишний запрос ждёт свободное соединение до pool_wait секунд.
+        self._slots = threading.BoundedSemaphore(pool_max)
+        self._wait = max(0.0, pool_wait)
         # Состав индекса боевой схемы (T-160): схема после сборки не меняется,
         # поэтому считается один раз на схему, а не на каждую карточку.
         self._index: dict[str, IndexState] = {}
@@ -140,6 +157,22 @@ class Showcase:
     def close(self) -> None:
         self._pool.closeall()
 
+    @contextmanager
+    def _conn(self):
+        """Соединение из пула; занято всё дольше pool_wait — ShowcaseBusy."""
+        got = (self._slots.acquire(timeout=self._wait) if self._wait > 0
+               else self._slots.acquire(blocking=False))
+        if not got:
+            raise ShowcaseBusy(f"все соединения заняты дольше {self._wait:g} с")
+        try:
+            conn = self._pool.getconn()
+            try:
+                yield conn
+            finally:
+                self._pool.putconn(conn)
+        finally:
+            self._slots.release()
+
     # ── соединение без привязки к боевой схеме ────────────────────────────
     @contextmanager
     def _raw_cursor(self):
@@ -150,19 +183,15 @@ class Showcase:
         зависит от `build_meta`. Через `_cursor()` эта независимость сломалась
         бы: он падает `ShowcaseUnavailable`, если живой схемы нет.
         """
-        conn = self._pool.getconn()
-        try:
+        with self._conn() as conn:
             conn.autocommit = True
             with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
                 yield cur
-        finally:
-            self._pool.putconn(conn)
 
     # ── соединение с указателем на боевую схему ──────────────────────────
     @contextmanager
     def _cursor(self):
-        conn = self._pool.getconn()
-        try:
+        with self._conn() as conn:
             conn.autocommit = True
             with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
                 # Схема указателя пишется явно: соединение живёт в пуле, а
@@ -178,8 +207,6 @@ class Showcase:
                 yield cur, Build(row["schema_name"], row["built_at"],
                                  row["channels_total"], row["categories_covered"],
                                  row["er_covered"])
-        finally:
-            self._pool.putconn(conn)
 
     def build(self) -> Build:
         with self._cursor() as (_, build):

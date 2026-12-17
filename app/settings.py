@@ -51,7 +51,11 @@ class Settings:
     #: адресов в одном файле sitemap; предел протокола — 50 000.
     sitemap_chunk: int = 45_000
     pool_min: int = 1
+    #: соединений с базой витрины на процесс uvicorn (`SHOWCASE_POOL_MAX`).
     pool_max: int = 8
+    #: сколько секунд запрос ждёт свободное соединение, дальше 503 с
+    #: Retry-After (`SHOWCASE_POOL_WAIT`). 0 — не ждать.
+    pool_wait: float = 10.0
     #: ключ IndexNow (T-163): витрина отдаёт его по `/<ключ>.txt`, отправитель
     #: шлёт с ним адреса Яндексу. Нет ключа — нет ни маршрута, ни отправки.
     indexnow_key: str | None = None
@@ -69,7 +73,28 @@ def from_env() -> Settings:
         avatar_base=os.getenv("SHOWCASE_AVATAR_BASE", "/avatars"),
         site_origin=os.getenv("SHOWCASE_ORIGIN", "https://fomobase.ru"),
         indexnow_key=indexnow_key(os.getenv("SHOWCASE_INDEXNOW_KEY")),
+        pool_max=env_number("SHOWCASE_POOL_MAX", Settings.pool_max, int, minimum=1),
+        pool_wait=env_number("SHOWCASE_POOL_WAIT", Settings.pool_wait, float, minimum=0),
     )
+
+
+def env_number(name: str, default, kind, *, minimum):
+    """Число из окружения; пусто, не число или меньше minimum — default.
+
+    Опечатка в `.env` не роняет сайт и не делает пул нулевым, но об этом warning.
+    """
+    raw = (os.getenv(name) or "").strip()
+    if not raw:
+        return default
+    try:
+        value = kind(raw)
+    except ValueError:
+        value = None
+    if value is None or value < minimum:
+        log.warning("%s=%r не подходит (нужно число не меньше %s) — беру %s",
+                    name, raw, minimum, default)
+        return default
+    return value
 
 
 def indexnow_key(raw: str | None) -> str | None:

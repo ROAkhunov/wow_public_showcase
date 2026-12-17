@@ -28,7 +28,7 @@ from app import jsonld
 from app import report as rep
 from app import texts as tx
 from app.chart import sparkline
-from app.db import Page, Showcase, ShowcaseUnavailable, pages_in
+from app.db import Page, Showcase, ShowcaseBusy, ShowcaseUnavailable, pages_in
 from app.links import wow_url
 from app.query import FLAGS, RANGES, SORT_NAMES, SORTS, Filters, parse
 from app.settings import PLATFORM_CODES, PLATFORM_NAMES, PLATFORMS, Settings, from_env
@@ -59,6 +59,8 @@ CATEGORIES_PINNED = 12
 
 #: сколько похожих каналов стоит в подвале карточки.
 SIMILAR_LIMIT = 8
+#: через сколько секунд вернуться, если все соединения с базой заняты (503).
+BUSY_RETRY_AFTER = 30
 
 #: страницы города (T-134): заголовок по площадкам, `{}` это город в
 #: родительном падеже. Порядок ключей задаёт и выбор площадки при
@@ -173,7 +175,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or from_env()
     app = FastAPI(title="Fomobase", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.settings = settings
-    app.state.db = Showcase(settings.dsn, settings.pool_min, settings.pool_max)
+    app.state.db = Showcase(settings.dsn, settings.pool_min, settings.pool_max,
+                            settings.pool_wait)
 
     templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
     templates.env.filters.update(num=fmt.num, pct=fmt.pct, signed=fmt.signed,
@@ -1081,5 +1084,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         log.warning("витрина недоступна на %s: %s", request.url.path, exc)
         return render(request, "404.html", status=503,
                       what="Витрина ещё наполняется, загляните чуть позже")
+
+    # ── все соединения с базой заняты (всплеск краулеров) ───────────────
+    @app.exception_handler(ShowcaseBusy)
+    def busy(request: Request, exc: ShowcaseBusy):
+        # 503 + Retry-After, а не 500: краулер вернётся позже и не запишет
+        # страницу в сломанные. В кэш nginx 503 не попадает (кэшируются 200,
+        # 301 и 404), а прежнюю копию страницы nginx отдаёт вместо него сам.
+        log.warning("перегрузка на %s: %s", request.url.path, exc)
+        resp = render(request, "404.html", status=503,
+                      what="Сайт сейчас перегружен, загляните через минуту")
+        resp.headers["Retry-After"] = str(BUSY_RETRY_AFTER)
+        return resp
 
     return app
