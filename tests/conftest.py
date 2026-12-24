@@ -261,6 +261,10 @@ def _reset(dsn: str) -> None:
             cur.execute("SELECT to_regclass('public.data_report')")
             if cur.fetchone()[0]:
                 cur.execute("DELETE FROM public.data_report")
+            # Паспорта каналов — тоже в public; таблицу ставит сама миграция.
+            cur.execute((Path(__file__).resolve().parent.parent / "deploy" / "migrations" /
+                         "2026-12-24_channel_passport.sql").read_text(encoding="utf-8"))
+            cur.execute("DELETE FROM public.channel_passport")
     finally:
         conn.close()
 

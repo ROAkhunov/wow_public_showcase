@@ -298,12 +298,36 @@ class Showcase:
         channel["facts"] = self._maybe(
             "SELECT rank, kind, tenths FROM channel_fact WHERE channel_id = %s ORDER BY rank",
             (cid,))
+        # Паспорт есть не у каждого канала: нет строки — нет блока «О канале».
+        channel["passport"] = self._passport(cid)
         channel["built_at"] = build.built_at
         channel["siblings"] = siblings
         channel["family"] = [channel] + siblings
         channel["feed_total"] = total
         channel["feed_pages"] = 1 if total <= feed_first else pages_in(total, feed_size) + 1
         return channel
+
+    def _passport(self, channel_id: int) -> dict | None:
+        """Паспорт канала или None. Карточка из-за него не ждёт и не падает.
+
+        Таблицу пишет другой процесс: заперта, нет прав или самой таблицы —
+        страница выходит без блока. Без своего предела ожидания запертая
+        таблица заняла бы все соединения пула, и лёг бы весь сайт.
+        """
+        with self._raw_cursor() as cur:
+            cur.execute("BEGIN READ ONLY; SET LOCAL lock_timeout = '200ms'; "
+                        "SET LOCAL statement_timeout = '500ms'")
+            try:
+                cur.execute("SELECT about, readers, geo, made_on FROM public.channel_passport "
+                            "WHERE channel_id = %s", (channel_id,))
+                return cur.fetchone()
+            except (psycopg2.errors.UndefinedTable, psycopg2.errors.UndefinedColumn,
+                    psycopg2.errors.InsufficientPrivilege, psycopg2.errors.LockNotAvailable,
+                    psycopg2.errors.QueryCanceled) as exc:
+                log.warning("паспорт канала %s не прочитан: %s", channel_id, type(exc).__name__)
+                return None
+            finally:
+                cur.execute("ROLLBACK")
 
     @staticmethod
     def _by_channel(cur, sql: str, ids: list[int], *extra) -> dict[int, list[dict]]:

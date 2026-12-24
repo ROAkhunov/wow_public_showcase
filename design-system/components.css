@@ -1142,6 +1142,14 @@ a.card-tab:hover { border-color: var(--accent-line); background: var(--accent-so
 .card-spark { display: block; width: 100%; height: 30px; margin-top: 10px; }
 .card-spark-cap { display: block; font-size: 11px; color: var(--dim); }
 
+/* «О канале»: паспорт, составленный нейросетью. */
+.card-passport dl {
+  display: grid; grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--sp-2) var(--sp-4); margin: 0 0 var(--sp-3);
+}
+.card-passport dt { color: var(--dim); }
+.card-passport dd { margin: 0; overflow-wrap: anywhere; }
+
 /* «О чём блог»: описание авторского блога крупной цитатой. */
 .card-about {
   background: var(--surface); border: 1px solid var(--line); border-radius: 20px;

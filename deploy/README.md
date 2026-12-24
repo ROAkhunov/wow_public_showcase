@@ -228,3 +228,34 @@ journalctl -u wow-showcase-search -n 5
 - Собралось меньше 90 % каналов — остаётся прежний файл, в notify.sh уходит алерт.
 - В nginx у поиска своя зона кэша `/var/cache/nginx/fomobase-search` (100 МБ, 10 минут) и свои лимиты:
   выдача 30 в минуту с адреса, подсказки 120.
+
+## Паспорта каналов (24.12.2026)
+
+Блок «О канале» на карточке — короткое описание от нейросети: о чём канал, кто читает, география.
+Нет строки в `public.channel_passport` — нет и блока. Сайт таблицу только читает и ни к какому
+другому серверу за паспортом не ходит.
+
+Источник раз в сутки, до утренней смены дампа, присылает полный снимок по ssh; принимает
+`deploy/passport_load.py` (формат — в его описании). Всё или ничего: снимок оборван, строка
+негодная или паспортов меньше 90 % нынешних — остаётся прежняя таблица, об ошибке сообщает
+источник. На карточках новое появляется после смены дампа, вместе со сбросом кэша.
+
+Вход — отдельный системный пользователь и одноимённая роль базы с правами на одну таблицу; ключ
+источника умеет только запустить приём:
+
+```bash
+psql "$SHOWCASE_DSN" -f deploy/migrations/2026-12-24_channel_passport.sql
+useradd --system --create-home --shell /bin/sh fomobase_passport
+sudo -u postgres psql -d showcase -c 'CREATE ROLE fomobase_passport LOGIN' \
+  -c 'GRANT SELECT, INSERT, UPDATE, DELETE ON public.channel_passport TO fomobase_passport'
+# Домашняя папка, .ssh (755) и authorized_keys (644) — владелец root:root: sshd читает файл от имени
+# пользователя, а менять его тот не должен. В authorized_keys одна строка:
+# restrict,command="timeout 900 nice -n 15 /opt/wow_public_showcase/venv/bin/python3 /opt/wow_public_showcase/deploy/passport_load.py" ssh-ed25519 …
+```
+
+Убрать блок у одного канала — на стороне источника, списком скрытых id: строку, удалённую только здесь,
+вернёт следующий снимок. Источник законно прислал меньше 90 % (ужесточили отбор) — удалить лишнее
+руками (`DELETE FROM public.channel_passport`) и повторить отправку, иначе старые тексты останутся.
+
+Убрать блок со всех карточек: остановить отправку у источника, `DELETE FROM public.channel_passport` и сброс кэша
+(`wow-showcase-cache-force`). В бэкап `public` данные этой таблицы не идут: источник пришлёт их заново.

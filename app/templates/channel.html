@@ -135,6 +135,20 @@
 </section>
 {% endif %}
 
+{# Паспорт канала: пишет нейросеть, поэтому подпись обязательна. Нет паспорта —
+   нет и блока. #}
+{% if c.passport %}
+<section class="panel card-passport">
+  <h2>О канале</h2>
+  <dl>
+    <dt>О чём</dt><dd>{{ c.passport.about }}</dd>
+    {% if c.passport.readers %}<dt>Кто читает</dt><dd>{{ c.passport.readers }}</dd>{% endif %}
+    {% if c.passport.geo %}<dt>География</dt><dd>{{ c.passport.geo }}</dd>{% endif %}
+  </dl>
+  <p class="sub">Составлено нейросетью по публикациям канала, {{ c.passport.made_on | date_ru }}. Возможны неточности.</p>
+</section>
+{% endif %}
+
 {% if conclusion or returns %}
 <section class="panel card-strong">
   <span class="ds-label">Чем выделяется {{ 'блог' if author else 'канал' }}</span>

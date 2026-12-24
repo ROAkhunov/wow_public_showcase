@@ -6,7 +6,8 @@
 # объёмы, и лишний pg_dump другой базы задел бы эти расчёты, ничего в них не
 # выиграв — здесь единицы мегабайт. Отдельный маленький скрипт, отдельная
 # строка в cron, схема дампа (`dump_*`) в бэкап не идёт — она пересобирается
-# каждую ночь заново, нужен только `public`.
+# каждую ночь заново, нужен только `public`. Паспорта каналов — без данных:
+# источник присылает их целиком каждую ночь.
 set -euo pipefail
 
 BACKUP_DIR="${BACKUP_DIR:-/opt/backups}"
@@ -16,7 +17,7 @@ PART="${OUT}.part"
 
 log() { echo "[$(date '+%Y-%m-%d %H:%M:%S')] $1"; }
 
-if ! sudo -u postgres pg_dump -Fc -n public -d showcase > "$PART"; then
+if ! sudo -u postgres pg_dump -Fc -n public --exclude-table-data=public.channel_passport -d showcase > "$PART"; then
     rm -f "$PART"
     log "ERROR: pg_dump showcase(public) failed"
     /opt/scripts/notify.sh --tag backups "<b>Бэкап public.showcase не удался — pg_dump упал</b>" >/dev/null 2>&1 || true
