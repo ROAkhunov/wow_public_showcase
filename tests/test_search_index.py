@@ -37,6 +37,34 @@ def test_builds_once_per_schema(dsn, layer, tmp_path, alerts):
     assert not alerts and [p.name for p in path.parent.iterdir()] == ["search.sqlite"]
 
 
+def test_passport_is_searchable(dsn, layer, tmp_path, alerts):
+    """Канал находится по паспорту; дежурные слова читателей в индекс не идут."""
+    seed(layer)
+    with layer.conn.cursor() as cur:
+        cur.execute("INSERT INTO public.channel_passport VALUES (2, 'Советы по аквариумам', "
+                    "'Молодые взрослые 20-40 лет, интересуются рыбками', 'Тула', '2026-12-05')")
+    layer.go_live()
+    path = tmp_path / "search.sqlite"
+    assert builder.run(dsn, path, alert=alerts.append)
+    conn = sqlite3.connect(path)
+    found = lambda q: [r[0] for r in conn.execute("SELECT rowid FROM f WHERE f MATCH ?", (q,))]
+    assert found("аквариум*") == found("рыбками") == found("тула") == [2]
+    assert found("молодые") == found("интерес*") == found("40") == []
+    conn.close()
+
+
+def test_builds_without_the_passport_table(dsn, layer, tmp_path, alerts):
+    seed(layer)
+    layer.go_live()
+    with layer.conn.cursor() as cur:
+        cur.execute("ALTER TABLE public.channel_passport RENAME TO channel_passport_away")
+        try:
+            assert builder.run(dsn, tmp_path / "search.sqlite", alert=alerts.append)
+        finally:
+            cur.execute("ALTER TABLE public.channel_passport_away RENAME TO channel_passport")
+    assert not alerts
+
+
 def test_new_schema_replaces_the_file(dsn, layer, tmp_path, alerts):
     seed(layer)
     layer.go_live()

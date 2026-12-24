@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import logging
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -48,12 +49,16 @@ SELECT = """
            c.blogger_has_siblings,
            CASE WHEN c.is_local THEN c.city END AS city,
            CASE WHEN c.is_local THEN c.city_slug END AS city_slug,
-           t.names, t.slugs
+           t.names, t.slugs, {passport}
     FROM "{schema}".channel c
     LEFT JOIN (SELECT channel_id, string_agg(category_name, ' ') AS names,
                       '|' || string_agg(category_slug, '|') || '|' AS slugs
                FROM "{schema}".channel_category GROUP BY channel_id) t ON t.channel_id = c.id
+    {join}
 """
+#: паспорт канала (`public.channel_passport`) — пятое поле индекса.
+PASSPORT = "p.about, p.readers, p.geo"
+PASSPORT_JOIN = "LEFT JOIN public.channel_passport p ON p.channel_id = c.id"
 
 
 def notify(text: str) -> None:
@@ -93,11 +98,21 @@ def _youtube_id(platform: str, url: str | None) -> str | None:
     return url.rsplit("/channel/", 1)[1].split("/")[0].split("?")[0].lower() or None
 
 
+#: дежурные слова строки «Кто читает»: они есть почти у всех, и по «для молодых
+#: мам» находился бы любой канал о мамах с молодыми читателями.
+_COMMON = re.compile(r"^(?:интерес|взросл|молод|мужчин|женщин|люб(?:ител|ящ)|пользовател|аудитор|"
+                     r"возраст|преимуществен|русскоязычн|жител|оба|пола?|лет|год|все|\d+$)")
+
+
+def _readers(text: str | None) -> str:
+    return " ".join(w for w in words(text) if not _COMMON.match(w))
+
+
 def fill(out: sqlite3.Connection, rows) -> int:
     # Рекламные контакты карточка из описания убирает, поэтому и найти по ним нельзя.
     count = 0
     for (cid, platform, uname, url, name, description, subs, views, ads, adv_total,
-         siblings, city, city_slug, names, slugs) in rows:
+         siblings, city, city_slug, names, slugs, about, readers, geo) in rows:
         shown = name or uname
         out.execute(
             "INSERT INTO ch VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -105,9 +120,10 @@ def fill(out: sqlite3.Connection, rows) -> int:
              " ".join(words(shown)), subs, views, ads, adv_total, int(siblings),
              city_slug, slugs or "", weight(subs)))
         out.execute(
-            "INSERT INTO f (rowid, uname, name, topics, descr, extra) VALUES (?, ?, ?, ?, ?, '')",
+            "INSERT INTO f (rowid, uname, name, topics, descr, extra) VALUES (?, ?, ?, ?, ?, ?)",
             (cid, normalize(uname), normalize(name),
-             normalize(" ".join(filter(None, (names, city)))), normalize(strip_ad_contacts(description or ""))))
+             normalize(" ".join(filter(None, (names, city)))), normalize(strip_ad_contacts(description or "")),
+             normalize(" ".join(filter(None, (about, _readers(readers), geo))))))
         count += 1
     return count
 
@@ -121,9 +137,14 @@ def build(conn, schema: str, built_at, path: Path) -> int:
         out.executescript("PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF; "
                           "PRAGMA cache_size=-32000;" + TABLES)
         out.execute("BEGIN")
+        with conn.cursor() as cur:
+            cur.execute("SELECT to_regclass('public.channel_passport') IS NOT NULL")
+            has = cur.fetchone()[0]
         with conn.cursor("search_index") as cur:
             cur.itersize = BATCH
-            cur.execute(SELECT.format(schema=schema.replace('"', ""), limit=MAX_DESCRIPTION))
+            cur.execute(SELECT.format(
+                schema=schema.replace('"', ""), limit=MAX_DESCRIPTION,
+                passport=PASSPORT if has else "NULL, NULL, NULL", join=PASSPORT_JOIN if has else ""))
             count = fill(out, cur)
         out.execute("INSERT INTO meta VALUES (?, ?, ?)", (schema, str(built_at), count))
         out.execute("COMMIT")
