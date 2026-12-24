@@ -85,8 +85,9 @@ def test_card_shows_the_passport(make_client, layer, base):
     body = live(make_client, layer).get("/tg/kazan_cook").text
     block = body.split('card-passport">')[1].split("</section>")[0]
     for part in ("О канале", "Домашние рецепты и советы", "Женщины 25-45 лет", "Казань",
-                 "нейросетью", "5 декабря 2026"):
+                 "нейросетью"):
         assert part in block
+    assert "2026" not in block      # дату составления не показываем (решение CEO)
 
 
 def test_empty_lines_are_not_printed_and_text_is_escaped(make_client, layer, base):

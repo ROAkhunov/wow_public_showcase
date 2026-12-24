@@ -318,7 +318,7 @@ class Showcase:
             cur.execute("BEGIN READ ONLY; SET LOCAL lock_timeout = '200ms'; "
                         "SET LOCAL statement_timeout = '500ms'")
             try:
-                cur.execute("SELECT about, readers, geo, made_on FROM public.channel_passport "
+                cur.execute("SELECT about, readers, geo FROM public.channel_passport "
                             "WHERE channel_id = %s", (channel_id,))
                 return cur.fetchone()
             except (psycopg2.errors.UndefinedTable, psycopg2.errors.UndefinedColumn,
