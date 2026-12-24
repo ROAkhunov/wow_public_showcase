@@ -31,7 +31,7 @@
 {% set back_anchor = 'post-' ~ page_feed if page_feed else 'feed' %}
 {% set back_url = request.url.path ~ ('?posts=' ~ feed_page if feed_page > 1 else '') ~ '#' ~ back_anchor %}
 {% set name = c.display_name or c.username %}
-{% set about = c.description | strip_ad_contacts | clip(400) %}
+{% set about = c.description | strip_ad_contacts | clip_lines(400) %}
 {# Дорога назад над крошками (T-96, T-154): ведёт на ту выдачу, откуда человек
    пришёл; без JS и при прямом заходе из поиска — в корень. #}
 <div class="back-link">
@@ -87,7 +87,8 @@
       {%- endfor %}
     </div>
     {% endif %}
-    {# Описание у обычного канала — здесь, три строки; у авторского — ниже,
+    {# Описание у обычного канала — здесь, до шести строк, с переводами
+       строк автора; у авторского — ниже,
        цитатой «О чём блог». Контакты «по рекламе» сняты фильтром до обрезки
        (T-120, T-124). #}
     {% if about and not author %}<p class="card-desc">{{ about }}</p>{% endif %}

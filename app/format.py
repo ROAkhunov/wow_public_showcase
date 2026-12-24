@@ -51,6 +51,19 @@ def clip(text: str | None, limit: int = 420) -> str:
     return text[:limit].rsplit(" ", 1)[0] + "…"
 
 
+def clip_lines(text: str | None, limit: int = 420) -> str:
+    """Как `clip`, но переводы строк автора остаются: пустые строки убраны,
+    пробелы внутри строки схлопнуты. Печатать под `white-space: pre-line`."""
+    if not text:
+        return ""
+    lines = (" ".join(line.split()) for line in text.splitlines())
+    text = "\n".join(line for line in lines if line)
+    if len(text) <= limit:
+        return text
+    cut = text[:limit]
+    return cut[:max(cut.rfind(" "), cut.rfind("\n"))].rstrip() + "…" if len(cut.split()) > 1 else cut + "…"
+
+
 #: ниже этой цифры обещание не показывается вовсе (T-97). «До 40 человек» не
 #: приглашение, а повод закрыть вкладку; таких строк с кнопкой 3 110 из 36 571.
 REACH_MIN = 100

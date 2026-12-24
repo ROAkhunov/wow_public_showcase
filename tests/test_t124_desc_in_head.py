@@ -57,7 +57,7 @@ def desc_of_length(n: int) -> str:
 @pytest.mark.parametrize("length", [20, 28, 29, 120])
 def test_description_is_one_paragraph_whatever_its_length(layer, client, length):
     """Порога длины больше нет: короткое и длинное описание — один абзац,
-    обрезку до трёх строк делает CSS (`.card-desc`)."""
+    обрезку до шести строк делает CSS (`.card-desc`)."""
     text = desc_of_length(length)
     layer.channel(1, "tg", "kittens", description=text)
     layer.go_live()
@@ -70,13 +70,14 @@ def test_description_is_one_paragraph_whatever_its_length(layer, client, length)
 
 
 def test_paragraph_carries_the_clipped_text(layer, client):
-    """В абзаце то, что выводится: `clip` схлопывает пробелы и переносы."""
+    """В абзаце то, что выводится: пробелы схлопнуты, пустые строки убраны,
+    перевод строки автора остаётся (решение CEO 24.12.2026)."""
     raw = "Канал про кино\n\n\n     и музыку"
     layer.channel(1, "tg", "kittens", description=raw)
     layer.go_live()
     body = client.get("/tg/kittens").text
 
-    assert PARAGRAPH.search(body).group(1).strip() == "Канал про кино и музыку"
+    assert PARAGRAPH.search(body).group(1).strip() == "Канал про кино\nи музыку"
 
 
 def test_filtered_and_clipped_text_goes_into_the_paragraph(layer, client):
@@ -108,11 +109,11 @@ def test_sibling_description_is_not_on_the_card(layer, client):
     assert "Совсем другое описание соседа" not in body
 
 
-def test_description_is_clamped_to_three_lines(client):
+def test_description_is_clamped_to_six_lines(client):
     css = re.sub(r"/\*.*?\*/", " ", client.get("/assets/components.css").text, flags=re.S)
     rule = "".join(decls for heads, decls in re.findall(r"([^{}]+)\{([^}]*)\}", css)
                    if ".card-desc" in [one.strip() for one in heads.split(",")])
-    assert re.search(r"-webkit-line-clamp\s*:\s*3", rule)
+    assert re.search(r"-webkit-line-clamp\s*:\s*6", rule)
     assert re.search(r"overflow\s*:\s*hidden", rule)
     assert "anywhere" in rule
 
@@ -257,3 +258,20 @@ def test_sibling_label_sits_closer_on_a_phone(css):
     assert "--sp-4" not in wide, \
         "мобильный отступ виден снаружи медиазапроса — правило в блоке 860 px " \
         "перестало быть первым, и `_rule` стал его замечать"
+
+
+def test_author_line_breaks_are_kept(layer, client):
+    """Переводы строк автора остаются, пустые строки и лишние пробелы — нет."""
+    layer.channel(1, "vk", "lib_example",
+                  description="Исследования,  библиография\r\n\r\n \n— рисёрчерка\nсайт: https://lib.example/a")
+    layer.go_live()
+    body = client.get("/vk/lib_example").text
+    assert ('<p class="card-desc">Исследования, библиография\n— рисёрчерка\nсайт: https://lib.example/a</p>') in body
+
+
+def test_long_text_is_cut_at_a_word_or_a_line():
+    from app.format import clip_lines
+    assert clip_lines("один два\nтри четыре", 12) == "один два…"
+    assert clip_lines("один два\nтри четыре", 14) == "один два\nтри…"
+    assert clip_lines("а" * 20, 10) == "а" * 10 + "…"
+    assert clip_lines(None) == ""

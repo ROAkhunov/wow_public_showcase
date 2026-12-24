@@ -1104,11 +1104,13 @@ a.card-tab:hover { border-color: var(--accent-line); background: var(--accent-so
 .card-cats a:hover { color: var(--accent-dark); text-decoration: underline; }
 .card-rank { color: var(--accent-dark); font-weight: 600; white-space: nowrap; }
 .card-sep { color: var(--dim); }
-/* Описание обычного канала — три строки, дальше многоточие. Полный текст
+/* Описание обычного канала — шесть строк, дальше многоточие, переводы строк
+   автора сохранены. Полный текст
    остаётся в разметке: обрезка только видом. */
 .card-desc {
   margin: 0; line-height: var(--lh-body); overflow-wrap: anywhere;
-  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+  display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden;
+  white-space: pre-line;
 }
 
 /* Группы плиток. Ширина группы по числу плиток (`flex-grow` в разметке), а
@@ -1158,6 +1160,7 @@ a.card-tab:hover { border-color: var(--accent-line); background: var(--accent-so
 .card-about blockquote {
   margin: var(--sp-3) 0 0; max-width: 60ch;
   font-size: 22px; line-height: 1.4; font-weight: 700; overflow-wrap: anywhere;
+  white-space: pre-line;
 }
 .card-sign {
   display: flex; align-items: center; gap: 10px; margin-top: var(--sp-5);

@@ -185,7 +185,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
     templates.env.filters.update(num=fmt.num, pct=fmt.pct, signed=fmt.signed,
-                                 date_ru=fmt.date_ru, clip=fmt.clip,
+                                 date_ru=fmt.date_ru, clip=fmt.clip, clip_lines=fmt.clip_lines,
                                  strip_ad_contacts=fmt.strip_ad_contacts,
                                  reach=fmt.reach, reach_promise=fmt.reach_promise)
     templates.env.globals.update(plural=fmt.plural, platform_names=PLATFORM_NAMES,
