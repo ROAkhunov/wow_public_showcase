@@ -62,6 +62,7 @@
 <header class="hdr"{% if _toup.strip() and not _toup_self.strip() %} id="to-top" tabindex="-1"{% endif %}>
   <div class="inner">
     <a class="logo" href="/"><span class="logo-mark">F</span> Fomobase</a>
+    {% include "_search.html" %}
     {# «Подборки» после «Каталог» (T-160.1): выделена на «Все подборки», на
        остальных страницах «Каталог», как раньше. #}
     {% set nav_here = nav_on | default('catalog') %}
@@ -102,6 +103,9 @@
    `toup`. Фиксированная, место в потоке на вид не влияет; стоит последним
    блоком перед скриптами, чтобы экранный диктор дочитал документ до неё. #}
 {{ _toup }}
+
+{# Подсказки поиска: сама форма стоит в шапке и работает без скрипта. #}
+{% with part = 'script' %}{% include "_search.html" %}{% endwith %}
 
 <!-- Yandex.Metrika counter -->
 <script type="text/javascript">

@@ -423,6 +423,27 @@
   display: grid; place-items: center; color: #fff; font-size: 13px; font-weight: 700;
 }
 
+/* Поиск в шапке. Подсказки лежат поверх страницы и двигать её не должны. */
+.hdr-search { position: relative; display: flex; gap: var(--sp-2); flex: 1; max-width: 520px; min-width: 0; }
+.hdr-search .field { flex: 1; min-width: 0; }
+.hints {
+  position: absolute; top: calc(100% + var(--sp-1)); left: 0; right: 0; z-index: 18;
+  background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r-md);
+  overflow: hidden;
+}
+.hints[hidden] { display: none; }
+.hint { display: flex; align-items: center; gap: var(--sp-2); min-height: 44px; padding: 0 var(--sp-3); font-size: var(--fs-body); }
+.hint + .hint { border-top: 1px solid var(--line-soft); }
+.hint:hover, .hint[aria-selected="true"] { background: var(--accent-soft); }
+.hint-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hint-subs { color: var(--dim); font-size: var(--fs-meta); }
+/* На телефоне поле уходит второй строкой во всю ширину: рядом с логотипом и
+   меню на него осталось бы меньше ста пикселей. */
+@media (max-width: 860px) {
+  .hdr .inner { flex-wrap: wrap; height: auto; padding-top: var(--sp-3); padding-bottom: var(--sp-3); row-gap: var(--sp-3); }
+  .hdr-search { order: 1; flex: 1 0 100%; max-width: none; }
+}
+
 .nav { display: flex; gap: var(--sp-5); font-size: var(--fs-body); color: var(--dim); margin-left: auto; }
 .nav a:hover { color: var(--text); }
 .nav .on { color: var(--text); font-weight: 600; }

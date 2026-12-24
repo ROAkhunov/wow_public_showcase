@@ -1,0 +1,15 @@
+[Unit]
+Description=WOW Public Showcase — rebuild search index on dump change
+After=network.target postgresql.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/wow_public_showcase
+StateDirectory=wow-showcase
+ExecStart=/opt/wow_public_showcase/venv/bin/python3 deploy/search_index.py
+EnvironmentFile=/opt/wow_public_showcase/.env
+# Рядом живут сайт и сборщик: сборка идёт на свободном процессоре и диске.
+Nice=19
+IOSchedulingClass=idle
+MemoryMax=300M
+TimeoutStartSec=15min

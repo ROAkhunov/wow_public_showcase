@@ -21,6 +21,7 @@
 ```bash
 ssh wow-prod
 cd /opt/wow_public_showcase && git pull --ff-only
+venv/bin/pip install -q -r requirements.txt   # до рестарта: без зависимости сайт не поднимется
 systemctl restart wow-showcase && systemctl is-active wow-showcase
 curl -s -o /dev/null -w '%{http_code}\n' https://fomobase.ru/
 ```
@@ -202,3 +203,28 @@ T-42 (классы клиентов, лимиты `fb_*`, свой лог), ко
 свободное — `SHOWCASE_POOL_WAIT` (10). Не дождался — 503 с `Retry-After: 30`, nginx отдаёт копию
 из кэша. Всего соединений = процессы × `SHOWCASE_POOL_MAX`, держать с запасом до `max_connections`
 PostgreSQL (100). В журнале `перегрузка на …` — повод поднять пул или число процессов.
+
+## Поиск (24.12.2026)
+
+Поиск читает файл `/var/lib/wow-showcase/search.sqlite` (около 80 МБ), а не Postgres. Собирает его
+`wow-showcase-search.timer` раз в 5 минут, но только если боевая схема дампа сменилась. Место файла
+меняется в `.env` ключом `SHOWCASE_SEARCH_INDEX`.
+
+Первая установка юнитов:
+
+```bash
+cp deploy/wow-showcase-search.{service,timer} /etc/systemd/system/
+systemctl daemon-reload && systemctl enable --now wow-showcase-search.timer
+```
+
+```bash
+systemctl start wow-showcase-search                    # сверить схему и собрать, если нужно
+venv/bin/python3 deploy/search_index.py --force       # пересобрать после правки app/search.py
+journalctl -u wow-showcase-search -n 5
+```
+
+- Поменялось устройство файла или нормализация текста — поднять `FORMAT` в `app/search.py`: старый файл
+  станет негодным, таймер соберёт новый. До этого `/search` отвечает 503, остальной сайт работает.
+- Собралось меньше 90 % каналов — остаётся прежний файл, в notify.sh уходит алерт.
+- В nginx у поиска своя зона кэша `/var/cache/nginx/fomobase-search` (100 МБ, 10 минут) и свои лимиты:
+  выдача 30 в минуту с адреса, подсказки 120.

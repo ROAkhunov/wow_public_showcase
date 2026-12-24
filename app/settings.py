@@ -59,6 +59,8 @@ class Settings:
     #: ключ IndexNow (T-163): витрина отдаёт его по `/<ключ>.txt`, отправитель
     #: шлёт с ним адреса Яндексу. Нет ключа — нет ни маршрута, ни отправки.
     indexnow_key: str | None = None
+    #: файл поиска; собирает его `deploy/search_index.py` (`SHOWCASE_SEARCH_INDEX`).
+    search_index: str = "/var/lib/wow-showcase/search.sqlite"
 
 
 def from_env() -> Settings:
@@ -73,6 +75,7 @@ def from_env() -> Settings:
         avatar_base=os.getenv("SHOWCASE_AVATAR_BASE", "/avatars"),
         site_origin=os.getenv("SHOWCASE_ORIGIN", "https://fomobase.ru"),
         indexnow_key=indexnow_key(os.getenv("SHOWCASE_INDEXNOW_KEY")),
+        search_index=os.getenv("SHOWCASE_SEARCH_INDEX") or Settings.search_index,
         pool_max=env_number("SHOWCASE_POOL_MAX", Settings.pool_max, int, minimum=1),
         pool_wait=env_number("SHOWCASE_POOL_WAIT", Settings.pool_wait, float, minimum=0),
     )

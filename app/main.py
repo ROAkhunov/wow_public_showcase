@@ -14,11 +14,12 @@ import threading
 from contextlib import asynccontextmanager
 from datetime import timezone
 from email.utils import format_datetime, parsedate_to_datetime
+from functools import partial
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
 from fastapi import FastAPI, Request
-from fastapi.responses import (FileResponse, HTMLResponse, PlainTextResponse,
+from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse, PlainTextResponse,
                                RedirectResponse, Response)
 from fastapi.templating import Jinja2Templates
 
@@ -26,11 +27,13 @@ from app import card
 from app import format as fmt
 from app import jsonld
 from app import report as rep
+from app import search as srch
 from app import texts as tx
 from app.chart import sparkline
 from app.db import Page, Showcase, ShowcaseBusy, ShowcaseUnavailable, pages_in
 from app.links import wow_url
-from app.query import FLAGS, RANGES, SORT_NAMES, SORTS, Filters, parse
+from app.query import (FLAGS, RANGES, SEARCH_SORT_NAMES, SEARCH_URL, SORT_NAMES, SORTS,
+                       Filters, SearchQuery, parse, parse_search)
 from app.settings import PLATFORM_CODES, PLATFORM_NAMES, PLATFORMS, Settings, from_env
 from app.sitemap import (ADULT_CATEGORY, CITY_PLATFORMS, HUB_URL, MIN_LANDING_CHANNELS,
                          build_section_map, category_url, channel_path, city_pages,
@@ -178,6 +181,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.db = Showcase(settings.dsn, settings.pool_min, settings.pool_max,
                             settings.pool_wait)
 
+    app.state.search = srch.Index(settings.search_index)
+
     templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
     templates.env.filters.update(num=fmt.num, pct=fmt.pct, signed=fmt.signed,
                                  date_ru=fmt.date_ru, clip=fmt.clip,
@@ -187,7 +192,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                  platform_codes=PLATFORM_CODES, platforms=PLATFORMS,
                                  city_platforms=CITY_PLATFORMS, max_back=rep.MAX_BACK,
                                  settings=settings, wow_url=wow_url, tx=tx,
-                                 hub_url=HUB_URL, channel_path=channel_path)
+                                 hub_url=HUB_URL, channel_path=channel_path,
+                                 search_url=SEARCH_URL, suggest_min=srch.SUGGEST_MIN)
     app.state.templates = templates
 
     @asynccontextmanager
@@ -383,6 +389,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return already
         response = render(request, "catalog.html", page=page, words=words, crumbs=crumbs,
                           base_url=base_url, section=section, filters=filters,
+                          page_url=partial(filters.url, base_url),
                           sorts=SORTS, sort_names=SORT_NAMES, build=build,
                           coverage_line=coverage, selected_category=selected_category,
                           counts=counts or {}, categories_visible=categories_visible,
@@ -774,6 +781,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             clean = "&".join((*RANGES, *FLAGS, "cat", "sort", "posts", "back"))
             body = (f"{shapbot}User-agent: *\nAllow: /\n{closed}"
                     f"Disallow: /report\nDisallow: /report/thanks\n"
+                    f"Disallow: {SEARCH_URL}\n"
                     f"Disallow: /privacy\n"
                     f"Clean-param: {clean}\n\n"
                     f"Sitemap: {settings.site_origin}/sitemap.xml\n")
@@ -972,6 +980,95 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # обрывалась на «Данные собраны из открытых источников», и подвал на
         # этой странице отличался от всех остальных.
         return render(request, "privacy.html", built_at=app.state.db.build().built_at)
+
+    # ── поиск ────────────────────────────────────────────────────────────
+    # Каналы ищутся в отдельном файле (`app/search.py`), Postgres отдаёт только
+    # строки одной страницы. Стоит до `/{platform}`, иначе адрес ушёл бы туда.
+    search_menus: dict[str, tuple] = {}
+
+    def search_choices(build) -> tuple[list[tuple], list[tuple]]:
+        """Тематики и города для списков фильтра; схема после сборки не меняется."""
+        known = search_menus.get(build.schema)
+        if known is None:
+            cities = sorted(city_choices(app.state.db.city_sections(), None), key=alphabetical)
+            known = ([(c["category_slug"], c["category_name"])
+                      for c in app.state.db.categories()],
+                     [(c["slug"], c["name"]) for c in cities])
+            search_menus.clear()
+            search_menus[build.schema] = known
+        return known
+
+    @app.get(SEARCH_URL, response_class=HTMLResponse)
+    def search(request: Request):
+        n = page_number(request)
+        if n is None:
+            return not_found(request, "Такой страницы поиска нет")
+        # Выдача поиска в индекс не идёт: написаний запроса бесконечно много.
+        request.state.robots = FOLLOW_ONLY
+        q = srch.clean_query(request.query_params.get("q"))
+        build = app.state.db.build()
+        categories, cities = search_choices(build)
+        query = parse_search(request.query_params, q=q, platforms=PLATFORMS,
+                             cities={slug for slug, _ in cities})
+        # Пустые поля формы и чужие метки из адреса убираются. Сравниваются
+        # пары, а не строка: пробел браузер пишет и `+`, и `%20`.
+        if request.query_params.multi_items() != query.pairs(n):
+            return RedirectResponse(query.url(n), status_code=302)
+
+        page, found, trouble = Page([], 0, 1, settings.page_size), None, None
+        try:
+            who = srch.handle(q)
+            if who and who.platform and not query.filtered:
+                # Ссылка на канал ведёт сразу на карточку, в том числе прежний
+                # адрес переименованного канала.
+                target = app.state.search.channel(who)
+                if not target:
+                    moved = app.state.db.alias_target(who.platform, who.name)
+                    target = (who.platform, moved) if moved else None
+                if target:
+                    return RedirectResponse(channel_path(*target), status_code=302)
+            if len(q) < srch.MIN_QUERY:
+                trouble = "short"
+            elif srch.foreign_link(q):
+                trouble = "link"
+            else:
+                found = app.state.search.search(query, n, settings.page_size)
+                page = Page(app.state.db.channels_by_ids(found.ids), found.total, n,
+                            settings.page_size)
+        except srch.SearchTooBroad:
+            trouble = "broad"
+        except srch.SearchUnavailable as exc:
+            log.warning("поиск недоступен: %s", exc)
+            trouble = "down"
+        if not trouble and n > page.pages:
+            return not_found(request, "Такой страницы поиска нет")
+        response = render(request, "search.html", status=503 if trouble == "down" else 200,
+                          query=query, page=page, found=found, trouble=trouble,
+                          page_url=query.url, sort_names=SEARCH_SORT_NAMES, build=build,
+                          built_at=build.built_at, category_options=categories, city_options=cities,
+                          nav_on="search")
+        if trouble == "down":
+            response.headers["Retry-After"] = str(BUSY_RETRY_AFTER)
+        return response
+
+    @app.get(f"{SEARCH_URL}/suggest")
+    def suggest(request: Request):
+        """Подсказки при наборе. В Postgres не ходит вовсе."""
+        request.state.robots = FOLLOW_ONLY
+        q = srch.clean_query(request.query_params.get("q"))
+        rows = []
+        if len(q) >= srch.SUGGEST_MIN:
+            try:
+                rows = app.state.search.suggest(q)
+            except srch.SearchTooBroad:
+                pass
+            except srch.SearchUnavailable as exc:
+                log.warning("подсказки недоступны: %s", exc)
+                return JSONResponse({"items": []}, status_code=503)
+        return JSONResponse({"items": [
+            {"name": r["name"], "url": channel_path(r["platform"], r["uname"]),
+             "code": PLATFORM_CODES[r["platform"]], "platform": r["platform"],
+             "subs": fmt.num(r["subscribers"])} for r in rows]})
 
     # ── разделы площадок и страница канала ───────────────────────────────
     @app.get("/{platform}", response_class=HTMLResponse)

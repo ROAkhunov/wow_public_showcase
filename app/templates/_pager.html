@@ -1,0 +1,22 @@
+{# Пагинация выдачи `page`; адрес страницы N даёт `page_url(N)`. #}
+{% if page.pages > 1 %}
+{# Страницы — обычные ссылки с адресом: краулер должен дойти до последней.
+   Со второй они отдаются под noindex, follow, чтобы в индекс не копились клоны. #}
+<nav class="pg">
+  {% if page.number > 1 %}
+    <a href="{{ page_url(page.number - 1) }}">←</a>
+  {% else %}
+    <span class="off">←</span>
+  {% endif %}
+  {% for n in page.window %}
+    {% if n == page.number %}<span class="on">{{ n }}</span>
+    {% elif n %}<a href="{{ page_url(n) }}">{{ n }}</a>
+    {% else %}<span class="gap">…</span>{% endif %}
+  {% endfor %}
+  {% if page.has_next %}
+    <a href="{{ page_url(page.number + 1) }}">→</a>
+  {% else %}
+    <span class="off">→</span>
+  {% endif %}
+</nav>
+{% endif %}

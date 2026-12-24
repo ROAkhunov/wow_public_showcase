@@ -1,0 +1,10 @@
+[Unit]
+Description=Check WOW Public Showcase dump schema every 5 minutes, rebuild search index on change
+
+[Timer]
+OnCalendar=*:2/5
+AccuracySec=10s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

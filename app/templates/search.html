@@ -1,0 +1,126 @@
+{% extends "base.html" %}
+
+{# Поиск по каналам. Строка канала, пагинация и классы колонки фильтров те же,
+   что в каталоге. Фильтры здесь поля одной формы, а не чипы-ссылки: выдача
+   поиска в индекс не идёт, и вести краулера некуда. #}
+{% macro number(label, suffix, low, high) %}
+  <div class="group">
+    <label class="ds-label" for="{{ low }}-{{ suffix }}">{{ label }}</label>
+    <div class="pair">
+      <input class="field" id="{{ low }}-{{ suffix }}" name="{{ low }}" inputmode="numeric" placeholder="от" value="{{ query.filters.ranges.get(low, '') }}">
+      <input class="field" name="{{ high }}" inputmode="numeric" placeholder="до" aria-label="{{ label }}, до" value="{{ query.filters.ranges.get(high, '') }}">
+    </div>
+  </div>
+{% endmacro %}
+{% macro choice(name, label, suffix, any, options, selected) %}
+  <div class="group">
+    <label class="ds-label" for="{{ name }}-{{ suffix }}">{{ label }}</label>
+    <select class="field" id="{{ name }}-{{ suffix }}" name="{{ name }}">
+      <option value="">{{ any }}</option>
+      {% for value, text in options %}<option value="{{ value }}"{% if value == selected %} selected{% endif %}>{{ text }}</option>
+      {% endfor %}
+    </select>
+  </div>
+{% endmacro %}
+{% macro side(suffix) %}
+<form class="side" method="get" action="{{ search_url }}">
+  <input type="hidden" name="q" value="{{ query.q }}">
+  {% if query.sort != 'relevance' %}<input type="hidden" name="sort" value="{{ query.sort }}">{% endif %}
+  <div class="side-scroll">
+  <div class="side-head"><b>Фильтры</b></div>
+  {{ choice('platform', 'Площадка', suffix, 'Все площадки', platform_names.items(), query.platform) }}
+  {{ choice('cat', 'Тематика', suffix, 'Все тематики', category_options, query.filters.category) }}
+  {{ choice('city', 'Город', suffix, 'Все города', city_options, query.city) }}
+  {{ number('Подписчики', suffix, 'subs_min', 'subs_max') }}
+  {{ number('Средний охват поста', suffix, 'views_min', 'views_max') }}
+  {{ number('Доля рекламы в ленте, %', suffix, 'ads_min', 'ads_max') }}
+  <div class="group">
+    <label class="check"><input type="checkbox" name="has_ads" value="1"{% if 'has_ads' in query.filters.flags %} checked{% endif %}> Есть рекламная история</label>
+    <label class="check"><input type="checkbox" name="has_siblings" value="1"{% if 'has_siblings' in query.filters.flags %} checked{% endif %}> Автор ведёт несколько площадок</label>
+  </div>
+  </div>
+  <div class="side-foot">
+    <button class="btn btn--primary" type="submit">Показать</button>
+    {% if query.filtered %}<a class="side-hide" href="{{ query.without_filters().url() }}">Сбросить фильтры</a>{% endif %}
+  </div>
+</form>
+{% endmacro %}
+
+{% block title %}{% if query.q %}{{ query.q }}: поиск каналов{% else %}Поиск каналов{% endif %} | Fomobase{% endblock %}
+{% block description %}Поиск каналов Telegram, ВКонтакте, MAX и YouTube по названию, ссылке, теме и городу.{% endblock %}
+{% block canonical %}{{ search_url }}{% endblock %}
+
+{% block hero %}
+<div class="hero">
+  <h1>{% if query.q %}Поиск: {{ query.q }}{% else %}Поиск каналов{% endif %}</h1>
+  {% if not found or found.mode == 'exact' %}
+  <p>Ищем по названию, адресу, тематике, городу и описанию.</p>
+  {% elif found.mode == 'any' %}
+  <p>Каналов, где есть все слова запроса, не нашлось. Показываем те, где есть хотя бы одно.</p>
+  {% else %}
+  <p>По запросу «{{ query.q }}» ничего нет, показываем «{{ found.shown }}».</p>
+  {% endif %}
+</div>
+{% endblock %}
+
+{% block toup %}{% include "_to_top.html" %}{% endblock %}
+{% block toup_self_target %}layout{% endblock %}
+
+{% block body %}
+{% set back_url = request.url.path ~ ('?' ~ request.url.query if request.url.query else '') %}
+{% if trouble %}
+<div class="panel" id="to-top" tabindex="-1">
+  {% if trouble == 'down' %}
+  <p>Поиск ненадолго недоступен, попробуйте через пару минут. Каталог и карточки работают как обычно.</p>
+  {% elif trouble == 'broad' %}
+  <p>Слишком общий запрос. Добавьте слово или уточните название.</p>
+  {% elif trouble == 'link' %}
+  <p>Это не ссылка на канал. Подойдёт адрес вида t.me/имя, vk.com/имя, max.ru/имя или youtube.com/@имя, а по приглашениям и ссылкам на видео канал не определить. Попробуйте название.</p>
+  {% else %}
+  <p>Введите хотя бы два знака: название канала, @имя, ссылку или тему.</p>
+  {% endif %}
+  <p><a class="btn btn--ghost" href="/">В каталог</a></p>
+</div>
+{% else %}
+<div class="layout" id="to-top" tabindex="-1">
+<details class="side-mobile">
+  <summary class="fbtn">Фильтры</summary>
+  {{ side('m') }}
+</details>
+<aside class="side-desktop">{{ side('d') }}</aside>
+
+<div class="listing">
+<div class="bar">
+  <span class="ds-label">Сортировка</span>
+  <span class="sort">
+    {% for key, name in sort_names.items() %}
+      {% if key == query.sort %}
+        <span class="sbtn on">{{ name }}</span>
+      {% else %}
+        <a class="sbtn" rel="nofollow" href="{{ query.with_sort(key).url() }}">{{ name }}</a>
+      {% endif %}
+    {% endfor %}
+  </span>
+  <span class="count">Найдено <b>{{ page.total | num }}</b>
+    {{ plural(page.total, 'канал', 'канала', 'каналов') }}</span>
+</div>
+
+<div class="list">
+  {% for c in page.rows %}
+  {% include "_row.html" %}
+  {% else %}
+  <div class="row"><span class="none">
+    {% if found.without_filters %}Под фильтры ничего не подошло, а без них есть
+      {{ found.without_filters | num }} {{ plural(found.without_filters, 'канал', 'канала', 'каналов') }}.
+      <a href="{{ query.without_filters().url() }}">Сбросить фильтры</a>
+    {% else %}Ничего не нашлось. Попробуйте одно слово или точное @имя канала.
+      <a href="/">В каталог</a>{% endif %}
+  </span></div>
+  {% endfor %}
+</div>
+{% include "_pager.html" %}
+</div>
+</div>
+{% endif %}
+{% with role = 'catalog' %}{% include "_back_link.html" %}{% endwith %}
+{% endblock %}

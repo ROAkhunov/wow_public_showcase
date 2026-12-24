@@ -53,11 +53,11 @@
             return path;
         };
         // Маршруты, которые рендерят каталог (`main.py`): корень, раздел
-        // площадки, тематика и её пара с площадкой, город и его пара.
+        // площадки, тематика и её пара с площадкой, город и его пара, поиск.
         var one = function (list) { return '(?:' + list.join('|') + ')'; };
         var LISTING = new RegExp('^/(?:' + one(PLATFORMS)
             + '|category/[^/]+(?:/' + one(PLATFORMS) + ')?'
-            + '|city/[^/]+(?:/' + one(CITY_PLATFORMS) + ')?)?$');
+            + '|search|city/[^/]+(?:/' + one(CITY_PLATFORMS) + ')?)?$');
         var remember = function (url) {
             try { sessionStorage.setItem(KEY, url); } catch (e) {}
         };

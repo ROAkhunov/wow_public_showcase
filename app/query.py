@@ -16,8 +16,8 @@
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
-from urllib.parse import quote
+from dataclasses import dataclass, field
+from urllib.parse import quote, urlencode
 
 #: Сортировки каталога. Ключ — то, что стоит в адресе; значение — колонка слоя.
 #: ER здесь нет: метрика заполнена у 37 каналов из 140 015, сортировать по ней
@@ -206,3 +206,68 @@ def parse(params, *, allow_category: bool = True) -> tuple[Filters, bool]:
         canonical = False
 
     return Filters(ranges, flags, category, sort), canonical
+
+
+# ── поиск ────────────────────────────────────────────────────────────────
+
+#: порядок выдачи поиска по умолчанию; остальные сортировки общие с каталогом.
+RELEVANCE = "relevance"
+SEARCH_SORT_NAMES = {RELEVANCE: "по релевантности", **SORT_NAMES}
+SEARCH_URL = "/search"
+
+
+@dataclass(frozen=True)
+class SearchQuery:
+    """Запрос поиска: текст, площадка, город и те же фильтры, что у каталога.
+
+    Отдельно от `Filters`, потому что в каталоге площадка и город стоят в пути,
+    а здесь параметрами. Сортировка тоже своя: у поиска умолчание другое, и
+    `sort=subscribers`, лишний в каталоге, здесь меняет порядок.
+    """
+    q: str = ""
+    platform: str | None = None
+    city: str | None = None
+    filters: Filters = field(default_factory=Filters)
+    sort: str = RELEVANCE
+
+    @property
+    def filtered(self) -> bool:
+        return bool(self.platform or self.city or self.filters.active)
+
+    def pairs(self, page: int = 1) -> list[tuple[str, str]]:
+        f = self.filters
+        out = [("q", self.q), ("platform", self.platform), ("city", self.city),
+               ("cat", f.category)]
+        out += [(k, str(f.ranges[k])) for k in ORDER if k in f.ranges]
+        out += [(k, "1") for k in FLAGS if k in f.flags]
+        if self.sort != RELEVANCE:
+            out.append(("sort", self.sort))
+        if page > 1:
+            out.append(("page", str(page)))
+        return [(k, v) for k, v in out if v]
+
+    def url(self, page: int = 1) -> str:
+        pairs = self.pairs(page)
+        return f"{SEARCH_URL}?{urlencode(pairs)}" if pairs else SEARCH_URL
+
+    def with_sort(self, sort: str) -> "SearchQuery":
+        return SearchQuery(self.q, self.platform, self.city, self.filters, sort)
+
+    def without_filters(self) -> "SearchQuery":
+        return SearchQuery(self.q, sort=self.sort)
+
+
+def parse_search(params, *, q: str, platforms: tuple[str, ...], cities) -> SearchQuery:
+    """Разобрать адрес поиска. Мусор в фильтрах отбрасывается, как в каталоге.
+
+    `q` приходит уже вычищенным (`search.clean_query`), `cities` — слаги
+    городов, которые есть в фильтре.
+    """
+    own = {k: v for k, v in params.items() if k in RANGES or k in FLAGS or k == "cat"}
+    filters, _ = parse(own)
+    platform = params.get("platform")
+    city = params.get("city")
+    sort = params.get("sort")
+    return SearchQuery(q, platform if platform in platforms else None,
+                       city if city in cities else None, filters,
+                       sort if sort in SORTS else RELEVANCE)

@@ -49,6 +49,7 @@ GA_CONFIG = "gtag('config', '" + GA_ID
 COOKIE_NOTICE_SCRIPT = 'data-script="cookie-notice"'
 TO_TOP_SCRIPT = 'data-script="to-top"'
 BACK_LINK_SCRIPT = 'data-script="back-link"'
+SEARCH_SCRIPT = 'data-script="search"'
 
 _SCRIPT_BLOCK = re.compile(r"<script\b([^>]*)>(.*?)</script\s*>", re.I | re.S)
 _SCRIPT_TYPE = re.compile(r"""\btype\s*=\s*["']?([^"'\s>]+)""", re.I)
@@ -58,16 +59,16 @@ _SCRIPT_SRC = re.compile(r"""\bsrc\s*=\s*["']([^"']*)["']""", re.I)
 def assert_only_allowed_scripts(body: str, where: str = "") -> None:
     """Исполняемые `<script>` на странице — только из белого списка.
 
-    Разрешены шестеро: счётчик Метрики (T-90), два скрипта тега Google Analytics
+    Разрешены семеро: счётчик Метрики (T-90), два скрипта тега Google Analytics
     (T-145: внешний загрузчик и инлайн с `config`) и плашка согласия на куки
-    (T-95) — на каждой странице, кнопка «Наверх» (T-100) — на длинных, память
-    выдачи для кнопки «В каталог» (T-154) — на каталоге и карточке; отсутствие
+    (T-95) — на каждой странице, как и подсказки поиска в шапке;
+    кнопка «Наверх» (T-100) — на длинных, память выдачи для кнопки «В каталог» (T-154) — на каталоге и карточке; отсутствие
     двух последних ошибкой не считается. Исполняемым считается тег без атрибута
     `type` либо с `type` из семейства javascript. `type="application/ld+json"`
     это данные, а не код: такие теги пропускаются (микроразметка T-83).
     """
     tail = f" ({where})" if where else ""
-    metrika = ga_loader = ga_config = notice = to_top = back_link = 0
+    metrika = ga_loader = ga_config = notice = to_top = back_link = search = 0
     foreign = []
     for attrs, code in _SCRIPT_BLOCK.findall(body):
         found = _SCRIPT_TYPE.search(attrs)
@@ -87,6 +88,8 @@ def assert_only_allowed_scripts(body: str, where: str = "") -> None:
             to_top += 1
         elif BACK_LINK_SCRIPT in attrs:
             back_link += 1
+        elif SEARCH_SCRIPT in attrs:
+            search += 1
         else:
             foreign.append(attrs.strip() or code.strip()[:120])
 
@@ -99,6 +102,7 @@ def assert_only_allowed_scripts(body: str, where: str = "") -> None:
         f"инлайн-скриптов Google Analytics на странице {ga_config}, а должен быть один{tail}")
     assert notice <= 1, f"плашка согласия на куки задвоилась{tail}"
     assert to_top <= 1, f"скрипт кнопки «Наверх» задвоился{tail}"
+    assert search <= 1, f"скрипт подсказок поиска задвоился{tail}"
     assert back_link <= 1, f"скрипт памяти выдачи задвоился{tail}"
     assert METRIKA_COUNTER in body, f"на странице нет номера счётчика {METRIKA_COUNTER}{tail}"
 
@@ -660,3 +664,18 @@ def make_client(dsn):
 @pytest.fixture
 def client(make_client):
     return make_client()
+
+
+@pytest.fixture
+def make_index(dsn, tmp_path):
+    """Собрать файл поиска по боевой схеме настоящим сборщиком. Возвращает путь."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("search_index", ROOT / "deploy" / "search_index.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    def _make() -> str:
+        path = tmp_path / "search.sqlite"
+        assert module.run(dsn, path, alert=lambda text: pytest.fail(text))
+        return str(path)
+    return _make

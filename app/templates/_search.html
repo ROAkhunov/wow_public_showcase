@@ -1,0 +1,96 @@
+{#
+  Поиск в шапке. Без `part` это форма: обычная GET-форма на `/search`, работает
+  и без скрипта. С `part = 'script'` — подсказки, исполняемый скрипт из белого
+  списка витрины, опознаётся по data-script="search".
+
+  Страница у всех одна и лежит в кэше nginx, поэтому запрос в поле подставлен
+  только на самой странице поиска.
+
+  Подсказки бережны к серверу: с третьего знака, через 250 мс тишины, прошлый
+  запрос отменяется, ответы запоминаются до ухода со страницы. Имена каналов
+  пишут посторонние люди, поэтому в страницу они попадают только через
+  `textContent`.
+#}
+{% if part | default('') == 'script' %}
+<script data-script="search">
+    (function () {
+        var form = document.getElementById('hdr-search');
+        var input = document.getElementById('hdr-q');
+        var list = document.getElementById('hdr-hints');
+        if (!form || !input || !list || !window.fetch) { return; }
+        var MIN = {{ suggest_min }}, seen = {}, timer = 0, asked = 0, on = -1;
+        var close = function () {
+            list.hidden = true; on = -1;
+            input.setAttribute('aria-expanded', 'false');
+            input.removeAttribute('aria-activedescendant');
+        };
+        var el = function (tag, cls, text) {
+            var node = document.createElement(tag);
+            node.className = cls; node.textContent = text;
+            return node;
+        };
+        var show = function (items) {
+            list.textContent = ''; on = -1;
+            if (!items.length) { close(); return; }
+            items.forEach(function (item, i) {
+                var a = el('a', 'hint', '');
+                a.href = item.url; a.id = 'hint-' + i; a.tabIndex = -1;
+                a.setAttribute('role', 'option');
+                a.appendChild(el('span', 'plat plat--' + item.platform, item.code));
+                a.appendChild(el('span', 'hint-name', item.name));
+                a.appendChild(el('span', 'hint-subs', item.subs));
+                list.appendChild(a);
+            });
+            list.hidden = false;
+            input.setAttribute('aria-expanded', 'true');
+        };
+        var ask = function () {
+            var q = input.value.trim(), turn = ++asked;
+            if (q.length < MIN) { close(); return; }
+            var key = 'q:' + q.toLowerCase();
+            if (seen[key]) { show(seen[key]); return; }
+            fetch('{{ search_url }}/suggest?q=' + encodeURIComponent(q)).then(function (r) {
+                return r.ok ? r.json() : null;
+            }).then(function (data) {
+                if (data) { seen[key] = data.items; }
+                // Пока ответ ехал, человек набрал дальше: старый не показываем.
+                if (turn === asked) { show(data ? data.items : []); }
+            }).catch(function () { if (turn === asked) { close(); } });
+        };
+        input.addEventListener('input', function () {
+            clearTimeout(timer); asked++;
+            timer = setTimeout(ask, 250);
+        });
+        input.addEventListener('keydown', function (e) {
+            if (e.key === 'Escape') { close(); return; }
+            if (list.hidden) { return; }
+            var all = list.children;
+            if (e.key === 'Enter' && on >= 0) { e.preventDefault(); all[on].click(); return; }
+            if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') { return; }
+            e.preventDefault();
+            if (on >= 0) { all[on].removeAttribute('aria-selected'); }
+            // Шаг вверх с первой подсказки возвращает в поле: on = -1.
+            on += e.key === 'ArrowDown' ? 1 : -1;
+            if (on >= all.length) { on = -1; }
+            if (on < -1) { on = all.length - 1; }
+            if (on < 0) { input.removeAttribute('aria-activedescendant'); return; }
+            all[on].setAttribute('aria-selected', 'true');
+            input.setAttribute('aria-activedescendant', all[on].id);
+        });
+        form.addEventListener('submit', function () { clearTimeout(timer); asked++; close(); });
+        document.addEventListener('click', function (e) { if (!form.contains(e.target)) { close(); } });
+        form.addEventListener('focusout', function (e) {
+            if (e.relatedTarget && !form.contains(e.relatedTarget)) { close(); }
+        });
+    })();
+</script>
+{%- else %}
+<form class="hdr-search" id="hdr-search" method="get" action="{{ search_url }}" role="search">
+      <input class="field" id="hdr-q" type="search" name="q" maxlength="300" autocomplete="off"
+             placeholder="Название, @имя, ссылка или тема" aria-label="Найти канал"
+             role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="hdr-hints"
+             value="{{ query.q if query is defined and query else '' }}">
+      <button class="btn btn--primary" type="submit">Найти</button>
+      <div class="hints" id="hdr-hints" role="listbox" aria-label="Подсказки" hidden></div>
+    </form>
+{%- endif %}

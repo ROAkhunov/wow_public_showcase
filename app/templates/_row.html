@@ -1,0 +1,109 @@
+{# Строка канала `c` в выдаче: одна на каталог и на поиск. Адрес выдачи для
+   «Неточность?» приходит переменной `back_url`. #}
+<div class="row">
+  {% if c.avatar_file %}
+    <img class="ava" src="{{ settings.avatar_base }}/{{ c.avatar_file }}" alt="" loading="lazy" width="40" height="40">
+  {% else %}
+    <div class="ava">{{ (c.display_name or c.username)[:2] | upper }}</div>
+  {% endif %}
+  <div class="row-name">
+    <div class="name">
+      <span class="plat plat--{{ c.platform }}">{{ platform_codes[c.platform] }}</span>
+      {# title у всех имён, а не только у обрезанных: длину строки в шаблоне
+         не измерить, а обрезка идёт в браузере (`.name > a`, T-82). #}
+      {# Ссылка на карточку всегда чистая, с любой выдачи (T-154). До задачи
+         разделы, тематики, города и фильтры дописывали `?back=<выдача>`, а
+         адреса с `back` закрыты в robots: с этих страниц краулер видел только
+         закрытые копии карточек и вглубь не шёл. Адрес выдачи до кнопки
+         «В каталог» теперь доносит браузер: эта страница кладёт его в память
+         вкладки, карточка берёт referrer или память (`_back_link.html`). #}
+      <a href="/{{ c.platform }}/{{ c.username_lower }}"
+         title="{{ c.display_name or c.username }}"><b>{{ c.display_name or c.username }}</b></a>
+    </div>
+    <div class="sub">{{ platform_names[c.platform] }} · {{ c.username }} ·
+      {{ c.posts_30d | num }} {{ plural(c.posts_30d, 'пост', 'поста', 'постов') }} за месяц{%
+      if c.last_post_at %} · последний {{ c.last_post_at | date_ru }}{% endif %}</div>
+    {% if c.siblings %}
+    {# Соседи есть у 1,4% каналов (замер 23.08) — блока нет вовсе у остальных,
+       строка не разъезжается пустым местом. #}
+    <div class="pf-mini">
+      {% for s in c.siblings %}
+        <a href="/{{ s.platform }}/{{ s.username_lower }}" title="{{ platform_names[s.platform] }}">
+          <span class="plat plat--{{ s.platform }}">{{ platform_codes[s.platform] }}</span></a>
+      {% endfor %}
+      <span class="sub">ещё {{ c.siblings | length }} у автора</span>
+    </div>
+    {% endif %}
+  </div>
+  {# Набор колонок в строке фиксирован, и метрика без значения показывается
+     прочерком: ячейки соседних строк обязаны стоять друг под другом. Правило
+     «метрика показывается, когда она есть» относится к плиткам страницы
+     канала, где блок убирается без последствий (спека, «Метрики»).
+
+     Метрики лежат общим блоком, а не прямыми детьми строки: на узком экране
+     блок переносится целиком и раскладывается своими колонками. Колонок
+     четыре и блок под них посчитан — пятая (ER) потребует правки сетки в
+     `components.css`, см. `Build.show_er`. #}
+  {# У MAX вторая и третья плитка вхолостую (T-110): охваты постов из
+     агрегатора на витрину не пускаются (T-102). Вместо них — прирост за
+     90 дней и число рекламных постов, та же пара, что на странице канала. #}
+  <div class="m-cols">
+    <div class="m"><span class="ds-label">Подписчиков</span><span class="ds-value">{{ c.subscribers | num }}</span></div>
+    {% if c.platform == 'max' %}
+    <div class="m"><span class="ds-label">Прирост за 90 дней</span><span class="ds-value{% if c.growth_90d is not none %} {{ 'up' if c.growth_90d >= 0 else 'down' }}{% endif %}">{{ c.growth_90d | signed }}</span></div>
+    <div class="m"><span class="ds-label">Рекламных постов</span><span class="ds-value">{{ c.ads_30d | num }}</span></div>
+    {% else %}
+    <div class="m"><span class="ds-label">Охват поста</span><span class="ds-value">{{ c.views_organic | num }}</span></div>
+    <div class="m"><span class="ds-label">Коэф. охвата</span><span class="ds-value">{{ c.coverage_ratio | pct }}</span></div>
+    {% endif %}
+    {% if build.show_er %}
+    <div class="m"><span class="ds-label">ER</span><span class="ds-value">{{ c.er_percent | pct }}</span></div>
+    {% endif %}
+    <div class="m"><span class="ds-label">Доля рекламы</span><span class="ds-value adv">{{ c.ad_share_30d | pct }}</span></div>
+  </div>
+  {# Действия — последняя колонка строки, у правого края. «Заказать рекламу»
+     ведёт наружу, в WOWBlogger, поэтому она акцентная (слово то же, что на
+     той стороне, T-118); у 20–47 строк из 50
+     слага нет, и тогда здесь стоит одна «Неточность?». #}
+  <div class="row-actions">
+    {% if c.wowblogger_slug %}
+    {# Обещание охвата (T-97). Всплывашка и подстрочник стоят в разметке
+       вместе, а разводит их CSS: всплывашка живёт только на десктопе с
+       мышью, подстрочник — везде, кроме него. Порог width тут не годится:
+       широкий тач-экран (планшет в альбомной, тач-ноутбук 1366) не попал бы
+       ни в одно условие и остался бы вообще без цифры. #}
+    {% set promise = c | reach_promise %}
+    <div class="invite">
+      <a class="btn btn--primary btn--sm{% if promise %} btn--invite{% endif %}"
+         href="{{ wow_url(c.wowblogger_slug, 'list', c.blogger_id) }}"
+         rel="nofollow noopener" target="_blank"><span class="invite-act">Заказать рекламу</span>
+        {%- if promise %}<span class="invite-sub">{{ promise.sub }}</span>{% endif %}</a>
+      {% if promise %}
+      {# Перенос ровно один и всегда в одном месте: «Вашу рекламу в этом канале»
+         сверху, «увидит до N человек» целиком снизу. Цифра — то, ради чего
+         плашку и читают, и рвать вокруг неё нельзя. Слова приходят из
+         `reach_promise` (T-119): у крючка по рекламе они другие. #}
+      <span class="invite-pop">{{ promise.lead }} <span class="invite-nb">{{ promise.verb }} <b>{{ promise.num }}</b> {{ promise.tail }}</span></span>
+      {% endif %}
+    </div>
+    {% endif %}
+    {# Кнопка GET-формы, а не ссылка (T-155): по ссылке `/report?…` ходил
+       Google, упирался в `Disallow` и копил «Заблокировано в robots.txt».
+       Форму он не отправляет, человек получает тот же адрес. `back` — сырой
+       адрес выдачи: браузер кодирует поля сам, `urlencode` дал бы `%2F…`,
+       и `safe_back` такой возврат отверг бы. У кнопки нет `name`, иначе она
+       уехала бы лишним параметром в адрес. #}
+    <form class="form-link" method="get" action="/report">
+      <input type="hidden" name="platform" value="{{ c.platform }}">
+      <input type="hidden" name="channel" value="{{ c.username_lower }}">
+      <input type="hidden" name="back" value="{{ back_url }}">
+      <button class="report-link" type="submit" title="Сообщить о неточности в данных">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+          <path d="M12 9v4"/><path d="M12 17h.01"/>
+          <path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/>
+        </svg>
+        Неточность?
+      </button>
+    </form>
+  </div>
+</div>
