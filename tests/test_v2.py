@@ -937,3 +937,16 @@ def test_short_history_is_not_90_days(layer, make_client, path, dsn):
     assert builder.run(dsn, path, alert=pytest.fail)
     row_ = make_client(front_file=str(path)).get("/api/channels?ids=1", headers=NEW).json()["rows"][0]
     assert row_["grow"] is None
+
+
+def test_wrong_wowblogger_card_has_no_order_button(layer, make_client, tmp_path, dsn):
+    """Карточка WOWBLOGGER чужая: заказ по ней ушёл бы другому каналу."""
+    for i, name in ((1, "right"), (2, "wrong")):
+        layer.channel(i, "tg", name, subscribers=5000, wowblogger_slug="one", blogger_id=7)
+    layer.go_live()
+    (tmp_path / builder.WRONG_CARDS).write_text("# список\n\ntg/Wrong  # карточка другого канала\nvk/right\n", "utf-8")
+    file = tmp_path / "front.sqlite"
+    assert builder.run(dsn, file, alert=pytest.fail)
+    client = make_client(front_file=str(file))
+    assert 'class="cta"' in get(client, "/tg/right").text and 'class="cta"' not in get(client, "/tg/wrong").text
+    assert get(client, "/tg").text.count('class="ord"') == 1

@@ -68,6 +68,9 @@ MEDIAN_FROM = 5
 SIZES = (10_000, 100_000)
 #: близких тем на странице и сколько общих каналов для этого нужно.
 NEAR_TOPICS, NEAR_FROM = 4, 10
+#: рядом с front.sqlite: каналы, у которых карточка WOWBLOGGER чужая. Строка «площадка/адрес», после # пояснение.
+#: Кнопки заказа у них нет. В репозиторий список не класть: там настоящие каналы.
+WRONG_CARDS = "wow_wrong.txt"
 COMPANY_INN = re.compile(r"\d{10}")
 
 log = logging.getLogger("front-build")
@@ -179,15 +182,27 @@ def _growth(value, subs) -> float | None:
     return float(value) if subs / (1 + float(value) / 100) >= MIN_BASE else None
 
 
+def wrong_cards(folder: Path) -> set[tuple[str, str]]:
+    try:
+        lines = (folder / WRONG_CARDS).read_text("utf-8").splitlines()
+    except FileNotFoundError:
+        return set()
+    pairs = (line.split("#")[0].strip().lower().partition("/") for line in lines)
+    return {(platform, uname) for platform, _, uname in pairs if uname}
+
+
 def _tier(slug, adv: int) -> int:
     """0 — можно заказать и рекламу находили, 1 — можно заказать, 2 — заказ у владельца."""
     return 2 if not slug else 0 if adv else 1
 
 
-def fill_channels(out: sqlite3.Connection, rows, topics: dict[str, str]) -> tuple[int, int, Norms]:
+def fill_channels(out: sqlite3.Connection, rows, topics: dict[str, str],
+                  wrong: set[tuple[str, str]] = frozenset()) -> tuple[int, int, Norms]:
     norms, count, known = Norms(), 0, 0
     for (cid, platform, uname, username, name, avatar, blogger, slug, subs, views, views_ad,
          rate, g90, g28, d28, adv, ret, city, city_slug, slugs, main, about, readers, geo, advertised) in rows:
+        if (platform, uname) in wrong:
+            slug = None
         slugs = [s for s in slugs or [] if s in topics]
         topic = main if main in topics else slugs[0] if slugs else None
         adv, subs = adv or 0, subs or None          # ноль подписчиков: площадка скрыла число
@@ -356,7 +371,7 @@ def build(conn, schema: str, built_at, path: Path, collector: str | None = None)
             cur.execute(CHANNELS.format(
                 schema=schema, ad_posts=AD_POSTS_FROM, step=HISTORY_STEP_DAYS, span=MIN_SPAN, passport=passport,
                 join="LEFT JOIN public.channel_passport p ON p.channel_id = c.id" if have else ""))
-            count, known, norms = fill_channels(out, cur, topics)
+            count, known, norms = fill_channels(out, cur, topics, wrong_cards(path.parent))
         # Порядок выдачи: сначала с заказом и рекламодателями, внутри по просмотрам.
         out.execute("CREATE TEMP TABLE o AS SELECT id, row_number() OVER (ORDER BY tier, views IS NULL, "
                     "views DESC, subs IS NULL, subs DESC, id) AS n FROM ch")
