@@ -304,7 +304,9 @@ cp deploy/nginx-fomobase-v2.conf /etc/nginx/conf.d/fomobase-v2.conf             
 
 `/var/lib/wow-showcase/front.sqlite` пересобирает таймер `wow-showcase-front.timer` после смены схемы дампа, меньше 90%
 каналов — остаётся прежний файл и уходит алерт. Лог — `journalctl -u wow-showcase-front`, руками —
-`deploy/front_build.py --force`. Прогрева у нового вида нет, страницы живут в кэше час, с условиями — 10 минут.
+`deploy/front_build.py --force`. Когда новый вид основной,
+страницы живут до следующей сборки и греются вместе с картой сайта (первые 40 000 адресов); сброс ждёт, пока `front.sqlite`
+пересоберётся под новую схему. С условиями — 10 минут. Прежний вид по `?ui=old` не греется.
 
 Поменялся `FORMAT` в `app/v2/store.py` — после выкладки сразу `systemctl start wow-showcase-front.service`: до пересборки новый
 вид отвечает 503. Отзывы (`public.feedback`, миграция `2026-12-26_feedback.sql`) шлёт в чат тот же `report_sender.py`.

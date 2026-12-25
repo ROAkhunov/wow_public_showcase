@@ -36,6 +36,7 @@ import http.client
 import logging
 import os
 import socket
+import sqlite3
 import ssl
 import subprocess
 import sys
@@ -43,6 +44,7 @@ import threading
 import time
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -67,6 +69,9 @@ THREADS = 2
 #: доля не-200 среди адресов прогрева, выше которой алерт.
 ALERT_SHARE = 0.01
 TIMEOUT = 60
+#: сколько адресов греется: подборки и первые карточки карты (сильные группы идут первыми).
+#: Остальные строятся по запросу за десятую секунды, обходить каждую ночь 150 тысяч незачем.
+WARM_LIMIT = 40_000
 #: сколько примеров не-200 уходит в журнал и алерт.
 EXAMPLES = 5
 
@@ -177,6 +182,16 @@ def live_schema(dsn: str) -> str | None:
         db.close()
 
 
+def front_schema(path: str) -> str | None:
+    """Схема дампа, по которой собран файл нового вида, или None."""
+    try:
+        with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)) as conn:
+            row = conn.execute("SELECT schema_name FROM meta").fetchone()
+            return row[0] if row else None
+    except sqlite3.Error:
+        return None
+
+
 def read_state(path: Path) -> str | None:
     try:
         return path.read_text(encoding="utf-8").strip() or None
@@ -273,6 +288,7 @@ def warm(fetch, alert) -> bool:
         ok = False
         _alarm(alert, "Кэш витрины: не прочиталась карта сайта: " + ", ".join(broken))
 
+    pages = pages[:WARM_LIMIT]
     with ThreadPoolExecutor(max_workers=THREADS) as pool:
         statuses = list(pool.map(lambda p: fetch(p)[0], pages))
     bad = [(p, s) for p, s in zip(pages, statuses) if s != 200]
@@ -299,6 +315,12 @@ def run(settings: Settings, *, force: bool = False, cache_dir: Path = CACHE_DIR,
     last = read_state(state_file)
     if not force and last == schema:
         log.info("Кэш: схема %s, кэш под неё уже сброшен, делать нечего", schema)
+        return True
+
+    if settings.front_open and not force and front_schema(settings.front_file) != schema:
+        # Файл нового вида собирается пару минут после ротации. Сбросить раньше — значит
+        # прогреть и оставить до завтра страницы с вчерашними цифрами.
+        log.info("Кэш: файл нового вида ещё не под схему %s, жду", schema)
         return True
 
     why = ("принудительно" if force

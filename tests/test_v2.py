@@ -753,3 +753,35 @@ def test_feedback_survives_missing_numbers(web, layer, monkeypatch):
     r = web.post("/feedback", headers=NEW, follow_redirects=False,
                  data=dict(kind="wrong", platform="tg", channel="chan_5", field=["subs"], details="Не те цифры", page="/tg/chan_5"))
     assert r.status_code == 303
+
+
+def test_robots_and_cache_when_open(web, opened):
+    text = opened.get("/robots.txt", headers=NEW).text
+    for rule in ("/compare", "/list", "/api/", "/feedback", "/search", "/*?*city=", "/*?*order=", "/*?*sort="):
+        assert f"Disallow: {rule}\n" in text, rule
+    # Закрытое правилом не должно задеть страницы из карты сайта.
+    rules = [re.compile("^" + re.escape(r).replace(r"\*", ".*")) for r in re.findall(r"Disallow: (\S+)", text.split("User-agent: *")[1])]
+    urls = re.findall(r"<loc>https?://[^/]+([^<]*)</loc>",
+                      opened.get("/sitemap-sections.xml", headers=NEW).text + opened.get("/sitemap-pages.xml", headers=NEW).text)
+    assert len(urls) > 8 and not [u for u in urls if u != "/privacy" and any(r.match(u or "/") for r in rules)]
+    assert "/compare" not in web.get("/robots.txt").text
+    assert opened.get("/tg/chan_5", headers=NEW).headers["x-accel-expires"] == str(26 * 3600)
+    assert opened.get("/tg?subs_min=5", headers=NEW).headers["x-accel-expires"] == "600"
+    assert get(web, "/tg/chan_5").headers["x-accel-expires"] == "3600"
+
+
+def test_every_sitemap_address_is_open_and_canonical(opened):
+    """Карта сайта: страница отвечает 200, открыта поисковику и называет каноничным себя."""
+    index = opened.get("/sitemap.xml", headers=NEW).text
+    files = re.findall(r"<loc>https?://[^/]+([^<]*)</loc>", index)
+    assert "/sitemap-pages.xml" in files and "/sitemap-sections.xml" in files
+    seen = []
+    for file in files:
+        r = opened.get(file, headers=NEW)
+        assert r.status_code == 200 and r.headers["content-type"].startswith("application/xml"), file
+        seen += re.findall(r"<loc>https?://[^/]+([^<]*)</loc>", r.text)
+    assert len(seen) == len(set(seen)) > 10
+    for url in seen:
+        r = opened.get(url or "/", headers=NEW, follow_redirects=False)
+        assert r.status_code == 200 and "noindex" not in r.headers.get("x-robots-tag", "") and "noindex" not in r.text, url
+        assert canonical(r.text) == (url or "/"), url

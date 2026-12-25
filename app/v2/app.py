@@ -40,6 +40,8 @@ ASSETS = Path(__file__).resolve().parents[2] / "design-system" / "v2"
 
 #: сколько страница живёт в кэше nginx: обычная и с условиями в адресе.
 PAGE_TTL, QUERY_TTL = 3600, 600
+#: когда новый вид основной, страница живёт до следующей сборки: кэш сбрасывает `deploy/cache_warmup.py`.
+OPEN_TTL = 26 * 3600
 MAX_COMPARE = 5
 MAX_LIST = 200
 COMPANIES_ON_PAGE = 50
@@ -156,7 +158,7 @@ def create_front(old: FastAPI, settings: Settings) -> FastAPI:
         return response
 
     def ttl(request: Request) -> int:
-        return QUERY_TTL if set(own_params(request)) - {"page"} else PAGE_TTL
+        return QUERY_TTL if set(own_params(request)) - {"page"} else OPEN_TTL if opened else PAGE_TTL
 
     def marks() -> dict:
         return {"ETag": f'W/"{store.meta().schema}-{store.version()}-{version}"'}
@@ -720,7 +722,7 @@ def create_front(old: FastAPI, settings: Settings) -> FastAPI:
         urls = ["/topics", "/cities", "/rankings", "/advertisers", "/about"]
         urls += [f"/advertisers/{inn}" for inn in store.company_pages(COMPANY_INDEX_FROM)[:settings.sitemap_chunk]]
         xml = templates.get_template("sitemap_sections.xml").render(urls=urls, origin=settings.site_origin)
-        return Response(xml, media_type="application/xml", headers={"X-Accel-Expires": str(PAGE_TTL)})
+        return Response(xml, media_type="application/xml", headers={"X-Accel-Expires": str(OPEN_TTL)})
 
     @front.get("/api/count")
     def count_json(request: Request):

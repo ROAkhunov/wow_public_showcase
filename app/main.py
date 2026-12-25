@@ -92,6 +92,10 @@ HUB_NAME = "Все подборки"
 
 #: сколько карточек тематик и городов видно на «Все подборки» без «Ещё»:
 #: два ряда по четыре на десктопе (решение PO 20.10 по прототипу).
+#: параметры нового вида, которых не было в прежнем (`app.v2.query`): в robots.txt закрыты.
+V2_CLOSED = ("city", "rate_min", "rate_max", "grow_min", "grow_max", "adv_min", "adv_max", "order", "ret",
+             "adviews", "product", "dir", "kind")
+
 HUB_PINNED = 8
 
 
@@ -782,6 +786,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             # краулера к 140 тысячам страниц каналов.
             closed = "".join(f"Disallow: /*?*{key}=\n"
                              for key in (*RANGES, *FLAGS, "cat", "sort", "posts", "back"))
+            pages = ""
+            if settings.front_open:
+                # Условия, порядок и личные страницы нового вида.
+                closed += "".join(f"Disallow: /*?*{key}=\n" for key in V2_CLOSED)
+                pages = "Disallow: /compare\nDisallow: /list\nDisallow: /api/\nDisallow: /feedback\n"
             # Форма ОС не индексируется: в закрытой ветке и так всё закрыто.
             # Clean-param для Яндекса: то же самое, что перечисленные выше
             # Disallow, но дешевле для обхода — параметр не закрывает адрес, а
@@ -792,7 +801,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             # пагинацией и картой сайта, где ссылки чистые.
             clean = "&".join((*RANGES, *FLAGS, "cat", "sort", "posts", "back"))
             body = (f"{shapbot}User-agent: *\nAllow: /\n{closed}"
-                    f"Disallow: /report\nDisallow: /report/thanks\n"
+                    f"{pages}Disallow: /report\nDisallow: /report/thanks\n"
                     f"Disallow: {SEARCH_URL}\n"
                     f"Disallow: /privacy\n"
                     f"Clean-param: {clean}\n"

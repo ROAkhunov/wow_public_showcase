@@ -444,3 +444,49 @@ def test_cli_force_flag(monkeypatch):
     assert Path(seen["state_file"]).parent == Path("/var/lib/wow-showcase")
     assert warmup.main([]) == 0
     assert seen["force"] is False
+
+
+# ── новый вид основной: сброс ждёт его файл ──────────────────────────────────
+
+def front_file(path, schema):
+    import sqlite3
+    with sqlite3.connect(path) as conn:
+        conn.execute("CREATE TABLE IF NOT EXISTS meta (schema_name TEXT)")
+        conn.execute("DELETE FROM meta")
+        conn.execute("INSERT INTO meta VALUES (?)", (schema,))
+    conn.close()
+
+
+def test_open_front_waits_for_its_file(layer, cache, state, tmp_path, dsn):
+    from app.settings import Settings
+    seed(layer)
+    schema = layer.go_live()
+    live = warmup.live_schema(dsn)
+    file = tmp_path / "front.sqlite"
+    calls = []
+
+    def fetch(path):
+        calls.append(path)
+        return 200, b'<urlset xmlns="x"><url><loc>https://fomobase.ru/tg</loc></url></urlset>'
+    settings = Settings(dsn=dsn, front_open=True, front_file=str(file))
+    # Файла нет, потом он под вчерашний дамп: кэш и состояние не тронуты.
+    for old in (None, "dump_yesterday"):
+        if old:
+            front_file(file, old)
+        assert warmup.run(settings, cache_dir=cache, state_file=state, fetch=fetch, alert=pytest.fail)
+        assert not calls and warmup.read_state(state) != live
+    front_file(file, live)
+    assert warmup.run(settings, cache_dir=cache, state_file=state, fetch=fetch, alert=pytest.fail)
+    assert "/tg" in calls and warmup.read_state(state) == live
+
+
+def test_warmup_stops_at_the_limit(monkeypatch):
+    monkeypatch.setattr(warmup, "WARM_LIMIT", 3)
+    calls = []
+
+    def fetch(path):
+        calls.append(path)
+        urls = "".join(f"<url><loc>https://fomobase.ru/tg/c{i}</loc></url>" for i in range(9))
+        return 200, f'<urlset xmlns="x">{urls}</urlset>'.encode()
+    assert warmup.warm(fetch, pytest.fail)
+    assert calls == ["/sitemap.xml", "/tg/c0", "/tg/c1", "/tg/c2"] or sorted(calls[1:]) == ["/tg/c0", "/tg/c1", "/tg/c2"]
