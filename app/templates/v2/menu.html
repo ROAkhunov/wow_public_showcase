@@ -1,6 +1,6 @@
 {% extends "v2/base.html" %}
 {% block title %}Меню — Fomobase{% endblock %}
-{% block body %}
+{% import "v2/_forms.html" as f with context %}{% block body %}
 <header class="ph"><div><h1>Меню</h1></div></header>
-<nav class="pn menu"><a href="/">Подбор каналов</a><a href="/compare" data-nav="compare">Сравнение <span class="n dim" data-count="compare"></span></a><a href="/list" data-nav="list">Мой список <span class="n dim" data-count="list"></span></a><hr><a href="/rankings">Рейтинги</a><a href="/topics">Тематики</a><a href="/cities">Города</a><a href="/advertisers">Рекламодатели</a><hr><a class="sm" href="/podborki">Все подборки</a><a class="sm" href="/about">Откуда цифры</a><a class="sm" href="/report">Сообщить о неточности</a><a class="sm" href="/privacy">Политика обработки персональных данных</a><a class="sm" href="/?ui=old" rel="nofollow" data-goal="ui_old">Вернуть прежний вид</a></nav>
+<nav class="pn menu"><a href="/">Подбор каналов</a><a href="/compare" data-nav="compare">Сравнение <span class="n dim" data-count="compare"></span></a><a href="/list" data-nav="list">Мой список <span class="n dim" data-count="list"></span></a><hr><a href="/rankings">Рейтинги</a><a href="/topics">Тематики</a><a href="/cities">Города</a><a href="/advertisers">Рекламодатели</a><hr><a class="sm" href="/podborki">Все подборки</a><a class="sm" href="/about">Откуда цифры</a><a class="sm" href="/report">Сообщить о неточности</a><div class="sm">{{ f.service() }}</div><a class="sm" href="/privacy">Политика обработки персональных данных</a><a class="sm" href="/?ui=old" rel="nofollow" data-goal="ui_old">Вернуть прежний вид</a></nav>
 {% endblock %}

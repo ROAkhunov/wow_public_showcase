@@ -12,7 +12,7 @@ from urllib.parse import quote
 
 from app import texts as tx
 from app.format import MONTHS, NBSP, num, plural
-from app.links import wow_url
+from app.links import consult_url, wow_url
 from app.search import normalize, stem, words
 from app.settings import PLATFORM_CODES, PLATFORM_NAMES, PLATFORMS
 from app.topics import city_heading
@@ -58,21 +58,21 @@ TIPS = {
             "Полоса вправо: видят больше, влево: меньше.",
     "subs": "Число подписчиков на дату последнего обновления, {date}.",
     "grow": "Насколько изменилось число подписчиков за 90 дней. Зелёный: рост от 10%, красный: падение от 5%. "
-            "Резкий скачок проверьте до размещения.",
+            "Скачки больше чем в десять раз не показываем: обычно это смена канала под тем же адресом.",
     "adv": "Сколько компаний размещали здесь рекламу за полгода. Находим их по маркировке, поэтому часть "
            "размещений могли не увидеть.",
     "ret": "Эти компании покупали рекламу здесь больше одного раза за полгода.",
     "max": "В MAX просмотры видны не у всех каналов. Смотрите на прирост и рекламодателей.",
     "noviews": "Просмотров этого канала нет в открытых данных.",
     "none": "Рекламы с маркировкой за полгода не нашли. Немаркированные посты мы не видим.",
-    "own": "Через Fomobase этот канал заказать нельзя. Договаривайтесь напрямую с владельцем.",
+    "own": "Этого канала нет в каталоге WOWBLOGGER. На странице канала можно оставить заявку.",
     "more": "Автор ведёт каналы и на других площадках.",
     "rank": "Среди каналов этой темы на той же площадке.",
     "rank_city": "Среди каналов этого города на той же площадке.",
     "pass": "Это предположение по последним публикациям, а не статистика аудитории.",
     "found": "Посты с маркировкой рекламы, которые мы нашли за полгода. Их могло быть больше.",
     "visits": "Сколько раз компания начинала размещаться. Посты подряд считаем за один раз.",
-    "median": "У половины каналов больше, у половины меньше.",
+    "median": "У половины каналов больше, у половины меньше. Считаем по каналам от 1 000 подписчиков.",
     "with_ads": "Каналы, где за полгода нашли хотя бы один пост с маркировкой рекламы.",
     "growing": "Каналы, у которых за 28 дней прибавилось подписчиков.",
     "g28": "Насколько изменилось число подписчиков за 28 дней.",
@@ -120,10 +120,17 @@ def about(value) -> str:
     return str(round(n, -1) if n >= 100 else n)
 
 
+def rough(value) -> int | None:
+    """То же приближение, что `about`, но числом: для таблицы CSV."""
+    return int(float(f"{int(value):.2g}")) if value else None
+
+
 def percent(value) -> str:
     """Доля: «7,3%», от ста целым."""
     if value is None:
         return "—"
+    if value > 1_000:
+        return f">{NBSP}1{NBSP}000%"
     return f"{num(round(value))}%" if value >= 99.95 else f"{_dec(value)}%"
 
 
@@ -135,7 +142,7 @@ def signed(value) -> str:
     """Прирост со знаком; выведенный ноль без знака."""
     if value is None:
         return "—"
-    shown = _dec(abs(value))
+    shown = _dec(abs(value)) if abs(value) < 99.95 else num(round(abs(value)))
     if shown == "0,0":
         return "0%"
     return f"{'+' if value > 0 else MINUS}{shown}%"
@@ -182,6 +189,8 @@ def times(k: float) -> str:
     if k < 9.5:
         shown = _dec(k).removesuffix(",0")
         return f"в {shown} {'раза' if ',' in shown else plural(int(shown), 'раз', 'раза', 'раз')}"
+    if k > 100:
+        return "больше чем в 100 раз"       # в 358 раз — это уже не оценка
     n = round(k)
     return f"в {num(n)} {plural(n, 'раз', 'раза', 'раз')}"
 
@@ -200,7 +209,21 @@ def city_url(slug: str, platform: str | None = None) -> str:
     return f"/city/{quote(slug, safe='')}" + (f"/{platform}" if platform else "")
 
 
+HOSTS = {"tg": ("t.me",), "vk": ("vk.com", "vk.ru"), "max": ("max.ru",), "yt": ("www.youtube.com", "youtube.com")}
+
+
+def source_url(row: dict, url: str | None) -> str | None:
+    """Сам канал на своей площадке. У части каналов в базе стоит ссылка на чужой каталог:
+    в Telegram адрес собираем сами, в MAX по имени канала его не узнать, ссылки нет."""
+    if url and url.startswith("https://") and url.split("/")[2].lower() in HOSTS[row["platform"]]:
+        return url
+    return f"https://t.me/{row['username']}" if row["platform"] == "tg" else None
+
+
 def order_url(row: dict, place: str) -> str:
+    """Заказ канала; нет его в каталоге WOWBLOGGER — заявка на консультацию."""
+    if not row["slug"]:
+        return consult_url(f"{row['platform']}/{row['uname']}", f"v2_{place}_request")
     return wow_url(row["slug"], f"v2_{place}", row["blogger_id"])
 
 
@@ -325,7 +348,7 @@ def page_words(kind: str, group: dict, *, platform: str | None, place: dict | No
         trail.append((PLATFORM_NAMES[platform], url))
     title, description = made["title"], made["description"]
     if page > 1:
-        trail = [*(trail or [("Подбор каналов", "/")]), (f"Страница {page}", None)]
+        trail = [*(trail or [("Подбор каналов", "/")]), (f"Страница {num(page)}", None)]
         title = f"{made['h1']}, страница {page} — Fomobase"
         description = (f"{made['h1']}, страница {page}: каналы {num((page - 1) * size + 1)}–"
                        f"{num(min(page * size, total))} из {num(total)}.")
@@ -361,7 +384,7 @@ def about_block(kind: str, q, group: dict, whole: dict, largest: list[dict], com
     base = (whole.get(q.platform or "") or {}).get("with_ads")
     if stats["with_ads"]:
         text.append(f"За полгода рекламу размещали в {share(stats['with_ads'])} из них"
-                    + (f", {'по всем площадкам' if not q.platform else 'в целом ' + IN_PLATFORM[q.platform]} "
+                    + (f", а {'во всей базе' if not q.platform else 'в целом ' + IN_PLATFORM[q.platform]} "
                        f"в {share(base)}." if base is not None else "."))
     if stats["views"]:
         shown = short(stats["views"])
@@ -372,7 +395,7 @@ def about_block(kind: str, q, group: dict, whole: dict, largest: list[dict], com
     asked = []
     if stats["views"]:
         answer = f"Обычно {short(stats['views'])} {tx.agree(short(stats['views']), tx.VIEW)}: " \
-                 "у половины каналов больше, у половины меньше."
+                 "у половины каналов от 1 000 подписчиков больше, у половины меньше."
         if (not q.platform and group.get("max")) or q.platform == "max":
             answer += " В MAX просмотры видны не у всех каналов."
         asked.append((f"Сколько просмотров набирает пост в каналах {there}?", answer))
@@ -383,7 +406,7 @@ def about_block(kind: str, q, group: dict, whole: dict, largest: list[dict], com
             answer += " Чаще всего встречаются " + tx._and([c["name"] for c in companies]) + "."
         asked.append((f"Кто покупает рекламу в каналах {there}?", answer))
     asked.append(("Как заказать рекламу?", "Нажмите «Заказать» в строке канала, заказ оформляется на WOWBLOGGER. "
-                                           "Если кнопки нет, договаривайтесь с владельцем канала."))
+                                           "Канала нет в каталоге: оставьте заявку на его странице."))
     return dict(title=f"Реклама в каналах {there}", text=" ".join(text), asked=asked, largest=[
         dict(name=r["name"], url=channel_url(r), subs=f"{short(r['subs'])} {plural_short(r['subs'])}")
         for r in largest])
@@ -473,13 +496,15 @@ PEOPLE = ("человек", "человека", "человек")
 def headline(c: dict, usual: float | None) -> dict:
     """Главный вывод карточки: {text, mark, tail}."""
     pf = c["platform"]
+    if c["views"] is None and c["subs"] is None:
+        return dict(text="Просмотров и подписчиков этого канала нет в открытых данных", mark=None)
     if c["views"] is None:
         n = c["subs_delta_90d"]
         if n is None or c["g90"] is None:
             return dict(text=f"{short(c['subs'])} {plural_short(c['subs'])}", mark=None)
         if not n or signed(c["g90"]) == "0%":
             return dict(text="Число подписчиков почти не меняется", mark=None)
-        return dict(text=f"Подписчиков стало {'больше' if n > 0 else 'меньше'}",
+        return dict(text=f"Подписчиков стало {'больше' if n > 0 else 'меньше'}", bad=n < 0,
                     mark=f"на {short(abs(n))} за 90 дней")
     seen = (f"Обычный пост видят {percent(c['rate'])} подписчиков" if c["rate"] and c["rate"] <= 100 else
             "Посты видят и неподписчики" if c["rate"] else f"Обычный пост видят {short(c['views'])} {tx.agree(short(c['views']), PEOPLE)}")
@@ -525,7 +550,7 @@ def scale(c: dict, usual: float | None) -> dict | None:
     mark = at(typical) if typical >= 1 else None
     a, b = at(c["views"]), at(c["subs"]) if c["subs"] else None
     return dict(points=placed, line=(min(a, b), round(abs(b - a), 1)) if b else None,
-                usual=mark if mark and 0 < mark < 100 else None, usual_n=short(typical) if typical >= 1 else None)
+                usual=mark if mark and 0 < mark < 100 else None, usual_n=short(typical).removesuffix(".") if typical >= 1 else None)
 
 
 def spark(history: list[dict]) -> dict | None:
@@ -553,7 +578,7 @@ def full_day(value) -> str:
     return f"{d.day} {MONTHS[d.month - 1]} {d.year}" if d else "—"
 
 
-def channel_facts(c: dict, theme: dict | None, placements: int, built_at) -> list[tuple]:
+def channel_facts(c: dict, theme: dict | None, placements: int, built_at, ads: int = 0) -> list[tuple]:
     """«Канал в цифрах»: (параметр, значение, ссылка). Чего в базе нет, того нет и в списке."""
     pf = c["platform"]
     rows = [("Площадка", PLATFORM_NAMES[pf], f"/{pf}"), ("Адрес", "@" + c["username"], None)]
@@ -567,14 +592,16 @@ def channel_facts(c: dict, theme: dict | None, placements: int, built_at) -> lis
         rows.append(("Обычный охват поста", f"{num(round(c['views']))} {tx.agree(num(round(c['views'])), tx.VIEW)}", None))
     if c["rate"] is not None:
         rows.append(("ERR, охват к подписчикам", percent(c["rate"]), None))
-    rows.append(("Рекламных постов за полгода", num(placements) if placements else "не нашли", None))
+    # Рекламный пост без опознанного рекламодателя в размещения не входит, но и «не нашли» сказать нельзя.
+    rows.append(("Размещений с маркировкой за полгода",
+                 num(placements) if placements else "рекламодателя не определили" if ads else "не нашли", None))
     if c["adv"]:
         rows.append(("Рекламодателей за полгода", num(c["adv"]), None))
     rows.append(("Данные обновлены", full_day(built_at), None))
     return rows
 
 
-def profile_ld(origin: str, c: dict, text: str, source: str | None, image: str | None, built_at) -> dict:
+def profile_ld(origin: str, c: dict, text: str, source: str | None, image: str | None, changed) -> dict:
     """ProfilePage: чья это страница, где сам канал и сколько у него подписчиков."""
     url = origin + channel_url(c)
     who = {"@type": "Organization", "@id": url + "#channel", "name": c["name"], "alternateName": "@" + c["username"],
@@ -589,15 +616,16 @@ def profile_ld(origin: str, c: dict, text: str, source: str | None, image: str |
         who["interactionStatistic"] = {"@type": "InteractionCounter", "interactionType": "https://schema.org/FollowAction",
                                        "userInteractionCount": c["subs"]}
     return {"@context": "https://schema.org", "@type": "ProfilePage", "url": url, "name": c["name"],
-            "dateModified": as_date(built_at).isoformat(), "inLanguage": "ru", "mainEntity": who}
+            "dateModified": as_date(changed).isoformat(), "inLanguage": "ru", "mainEntity": who}
 
 
 def channel_description(c: dict, text: str) -> str:
     """Описание страницы канала для поиска: только то, что есть в базе."""
-    out = f"{c['name']}: {short(c['subs'])} {plural_short(c['subs'])}"
+    out = f"{c['name']}: " + (f"{short(c['subs'])} {plural_short(c['subs'])}" if c["subs"] is not None
+                              else f"канал {IN_PLATFORM[c['platform']]}")
     if c["views"] is not None:
         out += f", пост видят {short(c['views'])}"
-    out += "."
+    out = out.removesuffix(".") + "."
     if c["adv"]:
         out += (f" За полгода {plural(c['adv'], 'рекламировалась', 'рекламировались', 'рекламировались')} "
                 f"{c['adv']} {plural(c['adv'], 'компания', 'компании', 'компаний')}.")

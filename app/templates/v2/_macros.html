@@ -9,7 +9,7 @@
 
 {% macro ratebar(b) %}{% if b %}<span class="rb" data-tip="{{ b.tip }}" role="img" aria-label="{{ b.tip }}">{% if b.width %}<i{% if b.low %} class="lo"{% endif %} style="left:{{ b.left }}px;width:{{ b.width }}px"></i>{% endif %}{% if b.cut is not none %}<u style="left:{{ b.cut }}px"></u>{% endif %}</span>{% endif %}{% endmacro %}
 
-{% macro order(r, place) %}{% if r.order %}<a class="ord" href="{{ r.order }}" target="_blank" rel="sponsored nofollow noopener" data-goal="order_click" data-p='{"place":"{{ place }}","platform":"{{ r.platform }}"}'>Заказать</a>{% else %}<span class="own" {{ t('own') }}>заказ<br>у владельца</span>{% endif %}{% endmacro %}
+{% macro order(r, place) %}{% if r.order %}<a class="ord" href="{{ r.order }}" target="_blank" rel="sponsored nofollow noopener" data-goal="order_click" data-p='{"place":"{{ place }}","platform":"{{ r.platform }}"}'>Заказать</a>{% else %}<a class="own" href="{{ r.url }}" {{ t('own') }}>заказ<br>по заявке</a>{% endif %}{% endmacro %}
 
 {% macro head(key, name, note='', q=none, sort_link=none, cls='') %}
 <th scope="col" class="{{ cls }}"{% if q and q.sort == key %} aria-sort="{{ 'ascending' if q.ascending else 'descending' }}"{% endif %}>{% if sort_link %}<a href="{{ sort_link(key) }}" rel="nofollow" {{ t(key) }} data-goal="sort_change" data-p='{"column":"{{ key }}"}'>{{ name }}<i>{% if q and q.sort == key %}{{ '↑' if q.ascending else '↓' }}{% else %}↕{% endif %}</i></a>{% else %}<span {{ t(key) }}>{{ name }}</span>{% endif %}{% if key == 'rate' %}<small class="ax"><span>ниже</span><span></span><span>выше обычного</span></small>{% elif note %}<small>{{ note }}</small>{% endif %}</th>
@@ -28,10 +28,10 @@
 <th class="c-o"><span class="vh">Заказ</span></th></tr></thead>
 <tbody>
 {% for r in rows %}
-{% if r.divider %}<tr class="div"><td class="div" colspan="8">Дальше каналы, которые через Fomobase заказать нельзя: договаривайтесь с владельцем</td></tr>{% endif %}
+{% if r.divider %}<tr class="div"><td class="div" colspan="8">Дальше каналы, которых нет в каталоге WOWBLOGGER: заявку можно оставить на странице канала</td></tr>{% endif %}
 <tr class="row" data-id="{{ r.id }}" data-pf="{{ r.platform }}" data-v="{{ r.views if r.views is not none else '' }}" data-s="{{ r.subs or 0 }}">
 <td class="pick"><label><input class="ck" type="checkbox" aria-label="Выбрать {{ r.name }}"></label></td>
-<td class="name"><div class="who">{{ ava(r, '', base) }}<div><div class="nm"><a class="el" href="{{ r.url }}" data-peek="{{ r.id }}">{{ r.name }}</a><span class="plat">{{ pf(r.platform) }} {{ r.code }}</span>{% if r.siblings %}<span class="plat dt" {{ t('more') }}>+ ещё</span>{% endif %}</div>
+<td class="name"><div class="who"><a class="pic" href="{{ r.url }}" tabindex="-1" aria-hidden="true">{{ ava(r, '', base) }}</a><div><div class="nm"><a class="el" href="{{ r.url }}" data-main data-peek="{{ r.id }}">{{ r.name }}</a><a class="plat" href="{{ r.url }}" tabindex="-1" aria-label="{{ r.name }}, {{ r.code }}">{{ pf(r.platform) }}<span class="code"> {{ r.code }}</span></a>{% if r.siblings %}<span class="plat dt" {{ t('more') }}>+ ещё</span>{% endif %}</div>
 {%- if comments %}<button class="cm el ym-hide-content" type="button" data-comment="{{ r.id }}">Добавить комментарий</button>{% else %}<div class="sub el about">{{ r.who }}</div>{% endif %}</div></div></td>
 <td class="r c-v" data-l="Просмотров у поста">{% if r.views is none %}{{ dash(r) }}{% else %}<span class="n">{{ r.views_shown }}</span>{% endif %}{% if r.ad_shown %}<div class="sub adt" {{ t('ad') }}>в рекламе ≈{{ r.ad_shown }}</div>{% endif %}</td>
 <td class="c-r" data-l="Видят пост">{% if r.rate is none %}{{ dash(r) }}{% else %}<span class="rate">{{ ratebar(r.bar) }}<span class="n">{{ r.rate_shown }}</span></span>{% if r.over %}<div class="sub">видят и неподписчики</div>{% endif %}{% endif %}</td>
@@ -87,11 +87,11 @@
 {% endmacro %}
 
 {% macro ranklist(rows, base, place='ranking') %}
-<table class="d rank"><tbody>{% for r in rows %}<tr><td class="n">{{ loop.index }}</td><td><div class="who">{{ ava(r, 's28', base) }}<div><div class="nm"><a class="el" href="{{ r.url }}">{{ r.name }}</a><span class="plat">{{ pf(r.platform) }}</span></div><div class="sub el">{{ r.note }}</div></div></div></td><td class="r n {{ r.cls }}">{{ r.value }}</td></tr>{% endfor %}</tbody></table>
+<table class="d rank"><tbody>{% for r in rows %}<tr class="go2"><td class="n">{{ loop.index }}</td><td><div class="who"><a class="pic" href="{{ r.url }}" tabindex="-1" aria-hidden="true">{{ ava(r, 's28', base) }}</a><div><div class="nm"><a class="el" href="{{ r.url }}" data-main>{{ r.name }}</a><span class="plat">{{ pf(r.platform) }}</span></div><div class="sub el">{{ r.note }}</div></div></div></td><td class="r n {{ r.cls }}">{{ r.value }}</td></tr>{% endfor %}</tbody></table>
 {% endmacro %}
 
 {% macro stats(s) %}
-<div class="nums"><div><b class="n">{{ v2.short(s.views) }}</b><span class="dt" {{ t('median') }}>просмотров обычно у поста</span></div><div><b class="n">{{ s.companies | num }}</b><span class="dt" {{ t('found') }}>{{ plural(s.companies, 'рекламодатель', 'рекламодателя', 'рекламодателей') }} за полгода</span></div><div><b class="n">{{ v2.share(s.with_ads) }}</b><span class="dt" {{ t('with_ads') }}>каналов размещали рекламу за полгода</span></div><div><b class="n">{{ v2.share(s.growing) }}</b><span class="dt" {{ t('growing') }}>каналов выросли за 28 дней</span></div></div>
+<div class="nums">{% if s.views is not none %}<div><b class="n">{{ v2.short(s.views) }}</b><span class="dt" {{ t('median') }}>{{ v2.tx.agree(v2.short(s.views), v2.tx.VIEW) }} обычно у поста</span></div>{% endif %}<div><b class="n">{{ s.companies | num }}</b><span class="dt" {{ t('found') }}>{{ plural(s.companies, 'рекламодатель', 'рекламодателя', 'рекламодателей') }} за полгода</span></div><div><b class="n">{{ v2.share(s.with_ads) }}</b><span class="dt" {{ t('with_ads') }}>каналов размещали рекламу за полгода</span></div>{% if s.growing is not none %}<div><b class="n">{{ v2.share(s.growing) }}</b><span class="dt" {{ t('growing') }}>каналов выросли за 28 дней</span></div>{% endif %}</div>
 {% endmacro %}
 
 {% macro path(trail) %}{% if trail %}<nav class="path" aria-label="Путь">{% for name, url in trail %}{% if url %}<a href="{{ url }}">{{ name }}</a>{% else %}<span>{{ name }}</span>{% endif %}{{ ' · ' if not loop.last }}{% endfor %}</nav>{% endif %}{% endmacro %}

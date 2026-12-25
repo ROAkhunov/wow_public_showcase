@@ -1,5 +1,6 @@
 {% extends "v2/base.html" %}{% import "v2/_macros.html" as m with context %}
-{% block title %}Рекламодатели: кто размещает рекламу в каналах — Fomobase{% endblock %}
+{% block title %}Рекламодатели: кто размещает рекламу в каналах{% if page > 1 %}, страница {{ page }}{% endif %} — Fomobase{% endblock %}
+{% block description %}Компании, чью рекламу нашли в каналах Telegram, ВКонтакте, MAX и YouTube по маркировке за полгода: в скольких каналах размещались и в каких.{% if page > 1 %} Страница {{ page }}.{% endif %}{% endblock %}
 {% block body %}
 <header class="ph"><div><h1>Рекламодатели</h1><p>Компании, чью рекламу нашли по маркировке за полгода. Размещений могло быть больше.</p></div></header>
 <div class="cond open pn"><form action="/advertisers"><div class="bar">

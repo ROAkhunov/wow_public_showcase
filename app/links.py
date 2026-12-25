@@ -14,6 +14,14 @@ from urllib.parse import quote, urlencode
 WOW_BASE = "https://wowblogger.ru"
 
 
+def consult_url(channel: str, block: str) -> str:
+    """Заявка на консультацию WOWBLOGGER: для канала, которого в каталоге WOWBLOGGER нет.
+    `channel` («tg/lippot») едет меткой, чтобы было видно, о каком канале речь."""
+    marks = {"consultationModal": "true", "utm_source": "fomobase", "utm_medium": "referral",
+             "utm_campaign": "catalog", "utm_content": channel, "utm_term": block}
+    return f"{WOW_BASE}/?{urlencode(marks)}"
+
+
 def wow_url(slug: str | None, block: str, blogger_id: int | None = None) -> str:
     """Карточка блогера в WOWBlogger с UTM-метками.
 

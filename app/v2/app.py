@@ -43,8 +43,11 @@ PAGE_TTL, QUERY_TTL = 3600, 600
 #: когда новый вид основной, страница живёт до следующей сборки: кэш сбрасывает `deploy/cache_warmup.py`.
 OPEN_TTL = 26 * 3600
 MAX_COMPARE = 5
+#: лидеры из горстки каналов — это просто весь список.
+MIN_LEADERS = 10
 MAX_LIST = 200
 COMPANIES_ON_PAGE = 50
+COMPANY_CHANNELS = 100
 #: страница компании открыта поисковику, если реклама нашлась в стольких каналах.
 COMPANY_INDEX_FROM = 3
 #: хвосты рекламных ссылок. Условиями они не считаются, но и не срезаются: по ним
@@ -88,6 +91,11 @@ class UiSwitch:
         if params.get("ui") in ("new", "old") and scope["method"] in ("GET", "HEAD"):
             return await self._turn(scope, params)(scope, receive, send)
         path = scope["path"]
+        if len(path) > 1 and path.endswith("/") and path.strip("/\\") and scope["method"] in ("GET", "HEAD"):
+            # Слэш в конце: постоянный переезд, FastAPI сам ответил бы 307.
+            query = scope["query_string"].decode("latin-1")
+            target = "/" + quote(path.strip("/\\"), safe="/@:+~!$&'()*,;=") + (f"?{query}" if query else "")
+            return await RedirectResponse(target, status_code=301)(scope, receive, send)
         if path == PAGES_MAP and self.opened:
             return await self.front(scope, receive, send)
         new = dict(scope["headers"]).get(HEADER) == b"2"
@@ -379,6 +387,8 @@ def create_front(old: FastAPI, settings: Settings) -> FastAPI:
 
     def leaders(q: Query, *, topic=None, city=None) -> dict:
         companies, _ = store.companies(topic=topic, city=city, limit=5)
+        if store.norms("topic" if topic else "city", topic or city)[""]["channels"] < MIN_LEADERS:
+            return {}
         return dict(growth=[ranked(r, "growth", short=True) for r in store.ranking("growth", q, 5)],
                     views=[ranked(r, "views", short=True) for r in store.ranking("views", q, 5)], companies=companies,
                     whole=store.norms("topic", topic).get("") if topic else store.norms("city", city).get(""))
@@ -435,7 +445,8 @@ def create_front(old: FastAPI, settings: Settings) -> FastAPI:
             return "/topics" + (f"?{urlencode(pairs)}" if pairs else "")
 
         return known(request) or render(
-            request, "topics.html", nav="topics", items=items, sort=key, total=len(store.topics()),
+            request, "topics.html", nav="topics", items=items,
+            ld=[index_page("Тематики", "/topics", [(i["name"], i["url"]) for i in items])], sort=key, total=len(store.topics()),
             meta=store.meta(), collections=collections_total(),
             sort_link=lambda k: link(platform, k),
             tabs=[dict(name="Все площадки" if not p else PLATFORM_NAMES[p], url=link(p, key), on=p == platform)
@@ -453,7 +464,8 @@ def create_front(old: FastAPI, settings: Settings) -> FastAPI:
             return moved(items[0]["url"])
         items, key = sorted_norms(request, items)
         return known(request) or render(
-            request, "cities.html", nav="cities", items=items, sort=key, asked=" ".join(words),
+            request, "cities.html", nav="cities", items=items, robots=None if items else FOLLOW,
+            ld=[index_page("Города", "/cities", [(i["name"], i["url"]) for i in items])], sort=key, asked=" ".join(words),
             total=len(store.cities()), top=20 if not words else len(items),
             sort_link=lambda k: "/cities" if k == "channels" else f"/cities?sort={k}")
 
@@ -475,6 +487,7 @@ def create_front(old: FastAPI, settings: Settings) -> FastAPI:
         themes = lines(store.topics(), topics, view.topic_url, PLATFORMS)
         towns = lines([c for c in store.cities() if c["channels"] >= 20], cities, view.city_url, PLATFORMS[:3])
         return known(request) or render(request, "collections.html", nav="topics", topics=themes, cities=towns,
+                                        ld=[index_page("Все подборки", "/podborki", [(i["name"], i["url"]) for i in themes + towns])],
                                         whole=whole, total=collections_total())
 
     @front.get("/about", response_class=HTMLResponse)
@@ -525,8 +538,10 @@ def create_front(old: FastAPI, settings: Settings) -> FastAPI:
             ("decline", "Теряют подписчиков быстрее всех", "Изменение за 28 дней"),
             ("views", "Больше всего просмотров", "Обычно у поста за 30 дней, без рекламы"),
             ("returns", "Рекламодатели возвращаются", "Сколько компаний и ИП пришли повторно за полгода")]
+        lists = {k: store.ranking(k, q) for k, _, _ in blocks}
         return render(request, "rankings.html", nav="rankings", q=q, cond=conditions(q, "/rankings"),
-                      blocks=[dict(kind=k, title=t, note=n, rows=[ranked(r, k) for r in store.ranking(k, q)])
+                      ld=[dict(collection(t, "/rankings", lists[k]), name=f"Рейтинги каналов: {t.lower()}") for k, t, _ in blocks if lists[k]],
+                      blocks=[dict(kind=k, title=t, note=n, rows=[ranked(r, k) for r in lists[k]])
                               for k, t, n in blocks],
                       tabs=[dict(name="Все площадки" if not p else PLATFORM_NAMES[p], on=q.platform == p,
                                  url=link(q.but(platform=p))) for p in (None, *PLATFORMS)])
@@ -563,11 +578,20 @@ def create_front(old: FastAPI, settings: Settings) -> FastAPI:
         group = store.norms("topic", topic) if topic else store.norms("city", city) if city else store.norms("all")
         # Число предпринимателей известно для темы или города, но не для их пересечения.
         sole = group.get("") if not (topic and city) and not asked and not kind else None
-        return render(request, "advertisers.html", nav="advertisers", items=items,
+        return render(request, "advertisers.html", status=200 if items else 404, robots=None if items else FOLLOW,
+                      nav="advertisers", items=items,
+                      ld=[index_page("Рекламодатели", "/advertisers", [(i["name"], f"/advertisers/{i['inn']}") for i in items])],
                       canonical="/advertisers" + (f"?page={page}" if page > 1 and not (asked or topic or city or kind) else ""), total=total, page=page,
                       pages=pages, page_link=link, asked=asked, topic=topic, city=city, kind=kind, kinds=kinds,
                       topics=store.topics(), cities=store.cities(), sole=sole,
                       widest=max((i["channels"] for i in items), default=1))
+
+    def index_page(name: str, url: str, items: list[tuple[str, str]]) -> dict:
+        """CollectionPage раздела: что в нём перечислено и куда ведёт."""
+        return {"@context": "https://schema.org", "@type": "CollectionPage", "name": name,
+                "url": settings.site_origin + url, "mainEntity": {"@type": "ItemList", "itemListElement": [
+                    {"@type": "ListItem", "position": i, "name": n, "url": settings.site_origin + u}
+                    for i, (n, u) in enumerate(items, start=1)]}}
 
     @front.get("/advertisers/{inn}", response_class=HTMLResponse)
     def advertiser_page(request: Request, inn: str):
@@ -577,11 +601,18 @@ def create_front(old: FastAPI, settings: Settings) -> FastAPI:
         same = known(request)
         if same:
             return same
+        page = request.query_params.get("page", "1")
+        pages = max(1, -(-company["channels"] // COMPANY_CHANNELS))
+        if not (page.isascii() and page.isdigit()) or not 1 <= int(page[:6]) <= pages:
+            return missing(request, "Такой страницы нет")
+        page = int(page)
         usual = store.norms("all")
         rows = [dict(view.row(r, usual, "advertiser"), company_views=r["company_views"], last_at=r["last_at"],
                      last_url=r["last_url"], placements=r["placements"])
-                for r in store.company_channels(inn)]
-        return render(request, "advertiser.html", nav="advertisers", company=company, rows=rows,
+                for r in store.company_channels(inn, COMPANY_CHANNELS, (page - 1) * COMPANY_CHANNELS)]
+        return render(request, "advertiser.html", nav="advertisers", company=company, rows=rows, page=page, pages=pages,
+                      size=COMPANY_CHANNELS, page_link=lambda n: f"/advertisers/{inn}" + (f"?page={n}" if n > 1 else ""),
+                      canonical=f"/advertisers/{inn}" + (f"?page={page}" if page > 1 else ""),
                       robots=None if company["channels"] >= COMPANY_INDEX_FROM else FOLLOW,
                       ld=[crumbs(("Рекламодатели", "/advertisers"), (company["name"], None))])
 
@@ -643,7 +674,7 @@ def create_front(old: FastAPI, settings: Settings) -> FastAPI:
         return JSONResponse({"date": store.meta().built_at[:10], "rows": [
             dict(id=r["id"], name=r["name"], url=settings.site_origin + view.channel_url(r),
                  platform=PLATFORM_NAMES[r["platform"]], views=r["views"],
-                 ad=view.about(r["views_ad"]) if r["views_ad"] else None,
+                 ad=view.rough(r["views_ad"]),
                  rate=round(r["rate"], 1) if r["rate"] else None, subs=r["subs"],
                  grow=round(r["g90"], 1) if r["g90"] is not None else None, adv=r["adv"] or None,
                  topic=r["topic"], city=r["city"], order=bool(r["slug"])) for r in rows]},
@@ -810,7 +841,8 @@ def create_front(old: FastAPI, settings: Settings) -> FastAPI:
         if platform not in PLATFORMS:
             return missing(request)
         if username != username.lower() or own_params(request):
-            return moved(tagged(request, f"/{platform}/{quote(username.lower(), safe='')}"))
+            return moved(tagged(request, f"/{platform}/{quote(username.lower(), safe='')}"),
+                         forever=username != username.lower())
         own = store.by_address(platform, username)
         full = db.channel(platform, username, feed_first=1)
         if not own or not full:
@@ -857,7 +889,9 @@ def create_front(old: FastAPI, settings: Settings) -> FastAPI:
         town = store.city(c["city_slug"]) if c["city_slug"] else None
         local = next((p for p in places if town and p["city_slug"] == town["slug"]), None)
         rank = None
-        if place:
+        if c["subs"] is None:
+            pass                    # числа нет — и места по нему нет
+        elif place:
             rank = dict(n=num(place["rank"]), total=num(place["total"]), url=view.topic_url(theme["slug"], platform),
                         where=f"по подписчикам в теме «{theme['name']}» {view.IN_PLATFORM[platform]}",
                         tip="rank")
@@ -887,23 +921,24 @@ def create_front(old: FastAPI, settings: Settings) -> FastAPI:
             trail.append((theme["name"], view.topic_url(theme["slug"], platform)))
         placements = sum(a["placements_count"] for a in full["advertisers"])
         image = f"{settings.avatar_base}/{c['avatar']}" if c["avatar"] else None
+        source = view.source_url(c, full["url"])
         text = passport.get("about") or clip(strip_ad_contacts(full["description"] or ""), 220)
         return dict(
-            c=c, full=full, theme=theme, usual=whole, name=c["name"], initials=view.initials(c["name"]),
-            order=view.order_url(c, "card") if c["slug"] else None, text=text, passport=passport,
+            c=c, full=full, source=source, theme=theme, usual=whole, name=c["name"], initials=view.initials(c["name"]),
+            order=view.order_url(c, "card"), text=text, passport=passport,
             rank=rank, more=[m for m in more if any(n for _, _, n in m["links"])], trail=trail,
             title=channel_title(full["display_name"], full["username"], platform),
             description=view.channel_description(c, text),
-            image=image, stats=view.channel_facts(c, theme, placements, built()),
+            image=image, stats=view.channel_facts(c, theme, placements, built(), len(ads)),
             ld=[crumbs(*trail, (c["name"], None)),
-                view.profile_ld(settings.site_origin, c, text, full["url"], image, built())],
+                view.profile_ld(settings.site_origin, c, text, source, image, full.get("changed_at") or built())],
             headline=view.headline(c, whole.get("rate")), scale=view.scale(c, whole.get("rate")),
             market=view.market(c, theme, in_topic, whole), spark=spark, advertisers=advertisers,
             placements=placements, last_ad=view.day(last_ad),
             facts=[f for f in card.conclusion(dict(full, facts=[
                 x for x in full["facts"] or [] if x["kind"] == "views"]))],
             returns=card.returns_line(full, False), ads=ads, plain=samples["plain"],
-            similar=similar, elsewhere=elsewhere, last_post=view.day(full["last_post_at"]),
+            similar=similar, elsewhere=elsewhere, last_post=view.day(min(filter(None, (view.as_date(full["last_post_at"]), built())), default=None)),
             platform_name=PLATFORM_NAMES[platform], in_platform=view.IN_PLATFORM[platform], clip=clip)
 
     return front

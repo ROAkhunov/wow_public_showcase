@@ -140,6 +140,10 @@ def parse(params, *, platform: str | None = None, city: str | None = None,
             if value is None or (edge == "min" and value == 0 and not negative):
                 continue
             ranges[f"{key}_{edge}"] = min(value, MAX_VALUE)
+    for key in RANGES:                      # «от 5 000 до 1 000»: границы перепутаны местами
+        low, high = ranges.get(f"{key}_min"), ranges.get(f"{key}_max")
+        if low is not None and high is not None and low > high:
+            ranges[f"{key}_min"], ranges[f"{key}_max"] = high, low
     sort = params.get("sort")
     sort = sort if sort in SORT_COLUMNS else None
     asked = params.get("platform")

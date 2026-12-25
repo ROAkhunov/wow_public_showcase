@@ -50,9 +50,20 @@ BATCH = 2000
 WINDOW_DAYS = 180
 #: в карточке посты за 30 дней: старше подписи не нужны.
 POST_DAYS = 35
-#: просмотры рекламы показываем, только когда рекламных постов хватает.
+#: просмотры рекламы показываем, только когда рекламных постов хватает и среди них есть
+#: маркированные: признак рекламы без рекламодателя часто ошибается.
 AD_POSTS_FROM = 3
 ADULT = "18"
+#: точка истории собирает замеры за столько дней до своей даты (шаг сборщика).
+HISTORY_STEP_DAYS = 14
+#: история короче — «за 90 дней» про неё сказать нельзя.
+MIN_SPAN = 70
+#: доля и прирост от горстки подписчиков дают тысячи процентов и встают первыми в сортировке.
+MIN_BASE = 100
+#: прирост за этими пределами — смена канала под тем же адресом, а не рост.
+SANE_GROWTH = (-95, 1000)
+#: медиана по двум-трём каналам ничего не говорит о теме или городе.
+MEDIAN_FROM = 5
 #: границы разбивки по размеру: до 10 тыс., до 100 тыс., больше.
 SIZES = (10_000, 100_000)
 #: близких тем на странице и сколько общих каналов для этого нужно.
@@ -63,9 +74,11 @@ log = logging.getLogger("front-build")
 
 CHANNELS = """
     SELECT c.id, c.platform, c.username_lower, c.username, c.display_name,
-           c.avatar_file, c.blogger_id, c.wowblogger_slug, c.subscribers,
-           c.views_organic, CASE WHEN c.ads_30d >= {ad_posts} THEN c.views_ad END, c.coverage_ratio,
-           c.growth_90d, c.growth_28d, c.subs_delta_28d, c.adv_total, c.adv_returning,
+           c.avatar_file, c.blogger_id, c.wowblogger_slug,
+           CASE WHEN h.point_date - {step} > coalesce(c.stats_scraped_at, 'epoch')::date THEN h.subscribers ELSE c.subscribers END,
+           c.views_organic, CASE WHEN c.ads_30d >= {ad_posts} AND c.adv_total > 0 THEN c.views_ad END, c.coverage_ratio,
+           -- Прирост «за 90 дней» по истории за месяц был бы тем же приростом за месяц.
+           CASE WHEN h.point_date - h.since < {span} THEN NULL ELSE c.growth_90d END, c.growth_28d, c.subs_delta_28d, c.adv_total, c.adv_returning,
            CASE WHEN c.is_local THEN c.city END, CASE WHEN c.is_local THEN c.city_slug END,
            t.slugs, pl.slug, {passport}
     FROM "{schema}".channel c
@@ -73,6 +86,10 @@ CHANNELS = """
                FROM "{schema}".channel_category GROUP BY channel_id) t ON t.channel_id = c.id
     LEFT JOIN (SELECT channel_id, min(category_slug) AS slug FROM "{schema}".channel_place
                WHERE compare AND category_slug <> '' GROUP BY channel_id) pl ON pl.channel_id = c.id
+    -- Молчащий канал сборщик переносит из прошлой сборки вместе со старым числом подписчиков,
+    -- а история у него свежая: шапка карточки спорила бы с графиком.
+    LEFT JOIN (SELECT DISTINCT ON (channel_id) channel_id, point_date, subscribers, min(point_date) OVER (PARTITION BY channel_id) AS since
+               FROM "{schema}".channel_history ORDER BY channel_id, point_date DESC) h ON h.channel_id = c.id
     {join}
 """
 POSTS = """
@@ -149,10 +166,17 @@ class Norms:
         for key, g in self.groups.items():
             growth = g["g28"]
             ip = ips.get(key, (None, None))
-            yield (*key, g["channels"], *(median(g[f]) if g[f] else None for f in self.FIELDS),
-                   100 * sum(v > 0 for v in growth) / len(growth) if growth else None,
+            yield (*key, g["channels"], *(median(g[f]) if len(g[f]) >= MEDIAN_FROM else None for f in self.FIELDS),
+                   100 * sum(v > 0 for v in growth) / len(growth) if len(growth) >= MEDIAN_FROM else None,
                    100 * g["ads"] / g["channels"], companies.get(key, 0), *ip, g["big"], g["mid"], g["small"],
                    g["audience"])
+
+
+def _growth(value, subs) -> float | None:
+    """Прирост, которому можно верить: база не меньше сотни и без подмены канала."""
+    if value is None or subs is None or not SANE_GROWTH[0] <= value <= SANE_GROWTH[1]:
+        return None
+    return float(value) if subs / (1 + float(value) / 100) >= MIN_BASE else None
 
 
 def _tier(slug, adv: int) -> int:
@@ -166,7 +190,10 @@ def fill_channels(out: sqlite3.Connection, rows, topics: dict[str, str]) -> tupl
          rate, g90, g28, d28, adv, ret, city, city_slug, slugs, main, about, readers, geo, advertised) in rows:
         slugs = [s for s in slugs or [] if s in topics]
         topic = main if main in topics else slugs[0] if slugs else None
-        adv, g28 = adv or 0, None if g28 is None else float(g28)
+        adv, subs = adv or 0, subs or None          # ноль подписчиков: площадка скрыла число
+        g90, g28 = _growth(g90, subs), _growth(g28, subs)
+        d28 = d28 if g28 is not None else None
+        rate = rate if views is not None and (subs or 0) >= MIN_BASE else None
         out.execute(f"INSERT INTO ch VALUES ({','.join('?' * 26)})",
                     (cid, platform, uname, username, channel_name(name, username), avatar, blogger, slug or None,
                      0, subs, views, views_ad, rate, g90, g28, d28, adv, ret or 0, city, city_slug,
@@ -327,7 +354,7 @@ def build(conn, schema: str, built_at, path: Path, collector: str | None = None)
         with conn.cursor("front_channels") as cur:
             cur.itersize = BATCH
             cur.execute(CHANNELS.format(
-                schema=schema, ad_posts=AD_POSTS_FROM, passport=passport,
+                schema=schema, ad_posts=AD_POSTS_FROM, step=HISTORY_STEP_DAYS, span=MIN_SPAN, passport=passport,
                 join="LEFT JOIN public.channel_passport p ON p.channel_id = c.id" if have else ""))
             count, known, norms = fill_channels(out, cur, topics)
         # Порядок выдачи: сначала с заказом и рекламодателями, внутри по просмотрам.

@@ -28,6 +28,7 @@
 <script data-script="v2-boot">document.documentElement.classList.add('js');try{if(localStorage.getItem('fb.dense')==='1')document.documentElement.classList.add('dense')}catch(e){}</script>
 </head>
 <body class="{% block body_class %}{% endblock %}">
+<a class="skip" href="#main">К содержанию</a>
 {% include "v2/_icons.html" %}{% import "v2/_forms.html" as f with context %}
 {% macro item(url, name, key, count='') -%}
 <a href="{{ url }}"{% if nav == key %} aria-current="page"{% endif %}{% if count %} data-nav="{{ count }}"{% endif %}><span>{{ name }}</span>{% if count %}<span class="n dim" data-count="{{ count }}"></span>{% endif %}</a>
@@ -49,18 +50,18 @@
 </nav>
 <div class="side-foot"><a href="/about"{% if nav == 'about' %} aria-current="page"{% endif %}>Откуда цифры</a>{{ f.service() }}<a class="dim" href="{{ old_path }}?ui=old" rel="nofollow" data-goal="ui_old">Вернуть прежний вид</a></div>
 </div></div>
-<main>
+<main id="main" tabindex="-1">
 {% block body %}{% endblock %}
 {% set meta = v2_meta() %}
 {% block tips %}{% endblock %}
 <footer class="foot"><span>Данные собраны из открытых источников{% if meta %}, обновлены {{ v2.day(meta.built_at) }}{% endif %}</span><a class="u" href="/podborki">Все подборки</a><a class="u" href="/privacy">Политика обработки персональных данных</a><a class="u" href="{% block report_url %}/report{% endblock %}">Нашли неточность? Сообщите</a></footer>
+{% block picks %}{% endblock %}
 </main>
 </div>
-{% block picks %}{% endblock %}
 <div class="dock"><nav aria-label="Быстрое меню">
 <a href="/"{% if nav == 'catalog' %} aria-current="page"{% endif %}>Подбор</a><a href="/rankings"{% if nav == 'rankings' %} aria-current="page"{% endif %}>Рейтинги</a><a href="/list" data-nav="list"{% if nav == 'list' %} aria-current="page"{% endif %}>Список <span class="n dim" data-count="list"></span></a><a href="/menu"{% if nav == 'menu' %} aria-current="page"{% endif %}>Меню</a>
 </nav></div>
-<div class="cookie" id="cookie-notice" hidden><p>Сайт использует файлы cookie, Яндекс.Метрику и Google Analytics, чтобы понимать, как им пользуются. Нажимая «ОК», вы соглашаетесь с обработкой данных на условиях <a href="/privacy">политики обработки персональных данных</a>. Отказаться можно в настройках браузера.</p><button class="bt bk" type="button" id="cookie-notice-ok">ОК</button></div>
+<div class="cookie" id="cookie-notice" hidden><p>Сайт использует файлы cookie, Яндекс.Метрику и Google Analytics<span class="desk">, чтобы понимать, как им пользуются</span>. Нажимая «ОК», вы соглашаетесь с обработкой данных на условиях <a href="/privacy">политики обработки персональных данных</a>.<span class="desk"> Отказаться можно в настройках браузера.</span></p><button class="bt bk" type="button" id="cookie-notice-ok">ОК</button></div>
 <div class="vh" role="status" aria-live="polite" id="say"></div>
 <!-- Yandex.Metrika counter -->
 <script type="text/javascript">

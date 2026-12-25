@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import re
 import sqlite3
 import threading
 from dataclasses import dataclass
@@ -296,7 +297,7 @@ class Store:
                 parts.append("k.inn = ?")
                 args.append(name)
             else:
-                for word in name.split():
+                for word in re.sub("[\"'«»“”„]", " ", name).split():
                     parts.append("k.name_norm LIKE ? ESCAPE '\\'")
                     args.append(_like(word))
         if kind:

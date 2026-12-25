@@ -790,7 +790,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if settings.front_open:
                 # Условия, порядок и личные страницы нового вида.
                 closed += "".join(f"Disallow: /*?*{key}=\n" for key in V2_CLOSED)
-                pages = "Disallow: /compare\nDisallow: /list\nDisallow: /api/\nDisallow: /feedback\n"
+                pages = "Disallow: /*?*ui=\nDisallow: /compare\nDisallow: /list\nDisallow: /api/\nDisallow: /feedback\n"
             # Форма ОС не индексируется: в закрытой ветке и так всё закрыто.
             # Clean-param для Яндекса: то же самое, что перечисленные выше
             # Disallow, но дешевле для обхода — параметр не закрывает адрес, а
@@ -799,12 +799,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             # содержимое у карточки с ним и без него одно и то же, и в индексе
             # нужен один адрес. Краулеру он не нужен: обход идёт корневой
             # пагинацией и картой сайта, где ссылки чистые.
+            own_params = f"Clean-param: {'&'.join(V2_CLOSED)}\n" if settings.front_open else ""
             clean = "&".join((*RANGES, *FLAGS, "cat", "sort", "posts", "back"))
             body = (f"{shapbot}User-agent: *\nAllow: /\n{closed}"
                     f"{pages}Disallow: /report\nDisallow: /report/thanks\n"
                     f"Disallow: {SEARCH_URL}\n"
                     f"Disallow: /privacy\n"
-                    f"Clean-param: {clean}\n"
+                    f"Clean-param: {clean}\n{own_params}"
                     # Хвосты рекламных ссылок: страница та же самая.
                     "Clean-param: utm_source&utm_medium&utm_campaign&utm_content&utm_term&yclid&ysclid&gclid&fbclid\n\n"
                     f"Sitemap: {settings.site_origin}/sitemap.xml\n")

@@ -5,7 +5,7 @@
 """
 from __future__ import annotations
 
-from app.format import date_ru, num
+from app.format import date_ru, num, plural
 from app.settings import PLATFORM_NAMES
 
 TOP = 15
@@ -29,7 +29,7 @@ def llms_text(origin: str, entries: list[dict], build, front_open: bool) -> str:
         "# Fomobase", "",
         "> Каталог и аналитика каналов Telegram, ВКонтакте, YouTube и MAX для подбора и анализа рекламы: "
         "аудитория, охваты, рекламные посты и рекламодатели. Бесплатно и без регистрации.", "",
-        f"В базе {num(build.channels_total)} каналов, данные обновлены {date_ru(build.built_at)}. Источники открытые. "
+        f"В базе {num(build.channels_total)} {plural(build.channels_total, 'канал', 'канала', 'каналов')}, данные обновлены {date_ru(build.built_at)}. Источники открытые. "
         "Охват поста это медиана просмотров обычных постов за 30 дней. Реклама найдена по маркировке за полгода, "
         "размещений могло быть больше. Цен на сайте нет, заказ оформляется на WOWBLOGGER.", "",
         "## Главные разделы", "", link("Подбор каналов", "/", "все каналы с условиями"), *platforms,

@@ -1,5 +1,6 @@
 {% extends "v2/base.html" %}{% import "v2/_macros.html" as m with context %}
 {% block title %}Рейтинг каналов: кто растёт, кого читают, у кого покупают рекламу{% endblock %}
+{% block description %}Какие каналы Telegram, ВКонтакте, MAX и YouTube быстрее растут, собирают больше просмотров и к каким рекламодатели возвращаются. Обновляется каждый день.{% endblock %}
 {% block body %}
 <header class="ph"><div><h1>Рейтинги каналов</h1><p>Первые десять каналов от 1 000 подписчиков. Условия действуют на все четыре рейтинга.</p></div></header>
 {{ m.conditions(cond) }}{{ m.tabbar(tabs) }}

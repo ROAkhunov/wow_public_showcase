@@ -177,7 +177,7 @@ def test_default_order_puts_orderable_with_ads_first(web):
     text = get(web, "/").text
     found = ids(text)
     assert found[:2] == [7, 5] and all(i % 2 for i in found[:15]) and not any(i % 2 for i in found[15:])
-    assert text.count("договаривайтесь с владельцем") == 1
+    assert text.count("Дальше каналы, которых нет в каталоге WOWBLOGGER") == 1
     text = get(web, "/?sort=subs").text
     assert ids(text) == list(range(30, 0, -1)) and "Вернуть порядок по умолчанию" in text
 
@@ -634,19 +634,19 @@ def test_profile_markup_survives_hostile_and_long_names(layer, make_client, path
     assert "alert(1)" in who["name"] and "interactionStatistic" not in who
     who = ld(get(web, "/vk/long").text, "ProfilePage")["mainEntity"]
     assert who["name"] == long and "…" not in who["name"]
-    assert who["interactionStatistic"]["userInteractionCount"] == 0
+    assert "interactionStatistic" not in who       # ноль: площадка скрыла число
 
 
 def test_channel_facts_are_in_the_html(web):
     text = visible(get(web, "/tg/chan_5").text)
     facts = text[text.index("Канал в цифрах"):text.index("Реклама в канале")].replace("\u00a0", " ")
     for line in ("Площадка Telegram", "Тема Новости и СМИ", "Город Казань", "Подписчики 5 000", "Обычный охват поста 500",
-                 "ERR, охват к подписчикам 10,0%", "Рекламных постов за полгода", "Рекламодателей за полгода 3",
+                 "ERR, охват к подписчикам 10,0%", "Размещений с маркировкой за полгода", "Рекламодателей за полгода 3",
                  f"Данные обновлены {view.full_day(NOW)}"):
         assert line in facts, line
     assert str(NOW.year) in facts
     # Чего не нашли, то не ноль.
-    assert "Рекламных постов за полгода не нашли" in visible(get(web, "/tg/chan_9").text)
+    assert "Размещений с маркировкой за полгода не нашли" in visible(get(web, "/tg/chan_9").text)
 
 
 def test_facts_skip_what_is_unknown(layer, make_client, path, dsn):
@@ -679,8 +679,12 @@ def test_order_button_is_on_the_first_screen_and_counted(web):
     button = re.search(r'<a class="cta"[^>]*>', text)
     assert "Заказать рекламу" in text and 'data-goal="order_click"' in button[0]
     assert text.index("<h1") < button.start() < text.index("Кто читает") < text.index("Канал в цифрах")
-    # Заказать нельзя — кнопки нет, а не мёртвая ссылка.
-    assert 'class="cta"' not in get(web, "/tg/chan_6").text
+    assert "wowblogger.ru/bloggers/slug-5?" in button[0]
+    # Канала нет в каталоге WOWBLOGGER: кнопка есть, ведёт на заявку и считается так же (решение CEO 26.12.2026).
+    text = get(web, "/tg/chan_6").text
+    button = re.search(r'<a class="cta"[^>]*>', text)[0]
+    assert "wowblogger.ru/?consultationModal=true&amp;" in button and "utm_content=tg%2Fchan_6" in button
+    assert 'data-goal="order_click"' in button and '"kind":"request"' in button and "нет в каталоге WOWBLOGGER" in text
     js = (ROOT / "design-system" / "v2" / "analytics.js").read_text("utf-8")
     assert "'reachGoal', name" in js and "gtag('event', name" in js
 
@@ -785,3 +789,153 @@ def test_every_sitemap_address_is_open_and_canonical(opened):
         r = opened.get(url or "/", headers=NEW, follow_redirects=False)
         assert r.status_code == 200 and "noindex" not in r.headers.get("x-robots-tag", "") and "noindex" not in r.text, url
         assert canonical(r.text) == (url or "/"), url
+
+
+# ── находки приёмки 26.12.2026 ───────────────────────────────────────────────
+
+@pytest.fixture
+def odd(layer, make_client, path, dsn):
+    """Каналы со странностями живой базы."""
+    day = NOW.date()
+    layer.channel(1, "tg", "frozen", display_name="Застывший", subscribers=4437, views_organic=None, coverage_ratio=55.0,
+                  stats_scraped_at=NOW - timedelta(days=65), url="https://telega.in/channels/frozen/card")
+    layer.history(1, [(day - timedelta(days=14 * n), 4815 - 50 * n) for n in range(6)])
+    layer.channel(2, "tg", "jump", display_name="Скачок", subscribers=289000, growth_90d=28899900.0, growth_28d=0.1)
+    layer.channel(3, "tg", "tiny", display_name="Крошка", subscribers=2, views_organic=93000, coverage_ratio=4650000.0,
+                  growth_90d=100.0)
+    layer.channel(4, "yt", "hidden", display_name="Скрыл число", subscribers=0, growth_90d=-100.0)
+    layer.channel(5, "max", "maxone", display_name="Макс", subscribers=5000, url="https://telega.in/channels/maxone/card_max")
+    layer.channel(6, "tg", "viral", display_name="Вирусный", subscribers=1500, views_organic=60000, coverage_ratio=4000.0,
+                  growth_90d=50.0, stats_scraped_at=NOW)
+    layer.go_live()
+    assert builder.run(dsn, path, alert=pytest.fail)
+    return make_client(front_file=str(path))
+
+
+def test_frozen_subscribers_come_from_history(odd):
+    """Молчащий канал: сборщик перенёс старое число, а график свежий. Шапка не спорит с графиком."""
+    text = get(odd, "/tg/frozen").text
+    assert "4 815" in visible(text).replace("\xa0", " ") and "4 437" not in visible(text).replace("\xa0", " ")
+
+
+def test_absurd_shares_and_growth_are_not_shown(odd):
+    rows = {r["name"]: r for r in odd.get("/api/channels?ids=1,2,3,4,6", headers=NEW).json()["rows"]}
+    assert rows["Застывший"]["rate"] is None            # просмотров нет — и доли нет
+    assert rows["Скачок"]["grow"] is None and rows["Крошка"]["grow"] is None and rows["Крошка"]["rate"] is None
+    assert rows["Скрыл число"]["subs"] is None and rows["Вирусный"]["grow"] == 50
+    for url in ("/?sort=grow", "/?sort=rate"):
+        assert ids(get(odd, url).text)[0] == 6, url
+    assert "&gt;\xa01\xa0000%" in get(odd, "/tg").text
+
+
+def test_channel_without_subscribers_has_no_empty_numbers(odd):
+    text = visible(get(odd, "/yt/hidden").text)
+    assert "Число подписчиков скрыто" in text and "-е место" not in text and "— подписчиков" not in text
+
+
+def test_source_link_leads_to_the_platform(odd):
+    assert 'href="https://t.me/frozen"' in get(odd, "/tg/frozen").text
+    for url in ("/tg/frozen", "/max/maxone"):
+        assert "telega.in" not in get(odd, url).text, url
+    assert "Открыть в MAX" not in get(odd, "/max/maxone").text
+
+
+def test_row_leads_to_the_channel_without_scripts(web):
+    row_ = re.search(r'<tr class="row" data-id="5".*?</tr>', get(web, "/tg").text, re.S)[0]
+    links = re.findall(r'<a class="(pic|el|plat)" href="([^"]+)"', row_)
+    assert links == [("pic", "/tg/chan_5"), ("el", "/tg/chan_5"), ("plat", "/tg/chan_5")]
+
+
+def test_swapped_range_is_fixed(web):
+    r = get(web, "/?subs_min=5000&subs_max=1000")
+    assert r.status_code == 302 and "subs_min=1000&subs_max=5000" in r.headers["location"]
+
+
+def test_short_query_is_not_a_failed_search(web):
+    text = get(web, "/search?q=" + quote("а")).text
+    assert "Ничего не нашли" not in text and "Введите хотя бы два символа" in text
+
+
+def test_small_group_has_no_median_and_leaders(layer, make_client, path, dsn):
+    layer.city("zima", "Зима", "Зимы")
+    layer.city_section("", "zima", channels=2)
+    for i in (1, 2):
+        layer.channel(i, "tg", f"zima_{i}", subscribers=2000, views_organic=74, coverage_ratio=3.7, city="Зима",
+                      city_slug="zima", is_local=True)
+    layer.go_live()
+    assert builder.run(dsn, path, alert=pytest.fail)
+    text = get(make_client(front_file=str(path)), "/city/zima").text
+    assert "Больше всего просмотров" not in text and "просмотров обычно у поста" not in text
+
+
+def test_times_stay_believable():
+    from app.v2 import view
+    assert view.times(358) == "больше чем в 100 раз" and view.times(20) == "в 20 раз"
+
+
+def test_yandex_clean_param_covers_new_conditions(opened, web):
+    line = "Clean-param: city&rate_min&rate_max&grow_min&grow_max&adv_min&adv_max&order&ret&adviews&product&dir&kind\n"
+    assert line in opened.get("/robots.txt", headers=NEW).text
+    assert line not in web.get("/robots.txt").text
+
+
+def test_trailing_slash_moves_for_good(opened):
+    for url, target in (("/tg/", "/tg"), ("/tg/chan_5/?utm_source=x", "/tg/chan_5?utm_source=x"),
+                        ("//evil.tld/", "/evil.tld")):
+        r = opened.get("http://testserver" + url, headers=NEW, follow_redirects=False)
+        assert (r.status_code, r.headers["location"]) == (301, target), url
+    assert opened.get("/tg/Chan_5", headers=NEW, follow_redirects=False).status_code == 301
+
+
+def test_section_pages_describe_themselves(opened):
+    """У каждого раздела своё описание и разметка со списком."""
+    seen = set()
+    for url in ("/topics", "/cities", "/rankings", "/advertisers", "/podborki", "/about"):
+        text = opened.get(url, headers=NEW).text
+        seen.add(re.search(r'<meta name="description" content="([^"]+)"', text)[1])
+        if url != "/about":
+            assert ld(text, "CollectionPage")["mainEntity"]["itemListElement"], url
+    assert len(seen) == 6
+
+
+def test_empty_company_search_is_not_a_page(opened):
+    r = opened.get("/advertisers?q=zzzzqq", headers=NEW)
+    assert r.status_code == 404 and "noindex" in r.text
+    assert "ООО «ПРИМЕР»" in opened.get("/advertisers?q=" + quote('ООО "Пример"'), headers=NEW).text
+
+
+def test_company_channels_are_paged(web, monkeypatch):
+    monkeypatch.setattr("app.v2.app.COMPANY_CHANNELS", 1)
+    first, second = get(web, f"/advertisers/{FIRM}"), get(web, f"/advertisers/{FIRM}?page=2")
+    assert first.status_code == second.status_code == 200 and canonical(second.text) == f"/advertisers/{FIRM}?page=2"
+    links = [re.search(r'data-main>([^<]+)<', r.text)[1] for r in (first, second)]
+    assert links[0] != links[1] and title(first.text) != title(second.text)
+    assert get(web, f"/advertisers/{FIRM}?page=3").status_code == 404
+
+
+def test_ads_without_advertiser_do_not_contradict(layer, make_client, path, dsn):
+    """Посты с признаком рекламы есть, рекламодателя нет: «не нашли» и список постов рядом не стоят."""
+    layer.channel(1, "tg", "noname", subscribers=5000, views_organic=900, views_ad=640, ads_30d=5, adv_total=0)
+    layer.post(1, "a1", 2, is_ad=True, text="Скидки")
+    layer.go_live()
+    assert builder.run(dsn, path, alert=pytest.fail)
+    text = visible(get(make_client(front_file=str(path)), "/tg/noname").text)
+    assert "Посты, похожие на рекламу" in text and "640" not in text
+    assert "Рекламных постов с маркировкой" not in text and "Размещений с маркировкой за полгода рекламодателя не определили" in text
+
+
+def test_last_post_is_never_in_the_future(layer, make_client, path, dsn):
+    layer.channel(1, "tg", "early", subscribers=5000, last_post_at=NOW + timedelta(days=3))
+    layer.go_live()
+    assert builder.run(dsn, path, alert=pytest.fail)
+    text = visible(get(make_client(front_file=str(path)), "/tg/early").text)
+    assert f"Последний пост {view.day(NOW)}" in text
+
+
+def test_short_history_is_not_90_days(layer, make_client, path, dsn):
+    layer.channel(1, "tg", "young", subscribers=5000, growth_90d=1.4, growth_28d=1.4)
+    layer.history(1, [(NOW.date() - timedelta(days=14 * n), 5000 - 30 * n) for n in range(3)])
+    layer.go_live()
+    assert builder.run(dsn, path, alert=pytest.fail)
+    row_ = make_client(front_file=str(path)).get("/api/channels?ids=1", headers=NEW).json()["rows"][0]
+    assert row_["grow"] is None
