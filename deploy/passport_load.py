@@ -2,8 +2,12 @@
 """Приём паспортов каналов в `public.channel_passport`.
 
 Источник раз в сутки присылает на stdin полный снимок: gzip, внутри JSON по
-строкам. Первая строка — `{"format": 1, "count": N}`, дальше N массивов
-`[id канала, о чём, кто читает | null, география | null, "ГГГГ-ММ-ДД"]`.
+строкам. Первая строка — `{"format": 2, "count": N, "companies": M}`, дальше N массивов
+`[id канала, о чём, кто читает | null, география | null, "ГГГГ-ММ-ДД",
+что уже рекламировали | null, что не подойдёт | null]` и M массивов
+`[ИНН организации, род занятий]` для `public.company_kind`. Прежний формат 1
+(без двух последних полей и без компаний) принимается тоже: новые поля и род
+занятий он не трогает.
 
 Всё или ничего, одной транзакцией: оборванный поток, негодная строка или
 снимок меньше 90 % нынешнего — таблица остаётся прежней, код выхода 1, причина
@@ -26,7 +30,7 @@ from datetime import date
 
 import psycopg2
 
-FORMAT = 1
+FORMATS = (1, 2)
 #: снимок меньше этой доли нынешней таблицы — обрыв у источника, а не правда.
 FLOOR = 0.9
 MAX_ROWS = 1_000_000
@@ -59,32 +63,48 @@ def _json(line: str, number: int):
         raise BadSnapshot(f"строка {number}: не JSON") from None
 
 
-def rows(stream):
-    """Проверенные строки снимка. Недочитан или лишнее — BadSnapshot."""
+def rows(stream, head_out: dict | None = None):
+    """Проверенные строки снимка: `("p", …)` — паспорт, `("k", …)` — род занятий.
+
+    Недочитан или лишнее — BadSnapshot."""
     text = io.TextIOWrapper(gzip.GzipFile(fileobj=stream), encoding="utf-8")
     try:
         head = _json(text.readline(MAX_LINE), 1)
-        if not isinstance(head, dict) or head.get("format") != FORMAT:
+        if not isinstance(head, dict) or head.get("format") not in FORMATS:
             raise BadSnapshot("неизвестный формат")
         count = head.get("count")
         if type(count) is not int or not 0 < count <= MAX_ROWS:
             raise BadSnapshot("негодное число строк")
-        got = 0
+        wide = head["format"] == 2
+        companies = head.get("companies", 0) if wide else 0
+        if type(companies) is not int or not 0 <= companies <= MAX_ROWS:
+            raise BadSnapshot("негодное число компаний")
+        if head_out is not None:
+            head_out.update(wide=wide, companies=companies)
+        got, total = 0, count + companies
         while line := text.readline(MAX_LINE):
             got += 1
-            if got > count:
+            if got > total:
                 raise BadSnapshot("строк больше обещанного")
             row = _json(line, got + 1)
             try:
-                cid, about, readers, geo, made_on = row
+                if got > count:
+                    inn, kind = row
+                    if not isinstance(inn, str) or not re.fullmatch(r"[0-9]{10}", inn):
+                        raise BadSnapshot("негодный ИНН")
+                    yield "k", (inn, _text(kind, required=True))
+                    continue
+                cid, about, readers, geo, made_on, *more = row
+                if len(more) != (2 if wide else 0):
+                    raise BadSnapshot("негодное число полей")
                 if type(cid) is not int or not 0 < cid < 2**63:
                     raise BadSnapshot("негодный id")
-                yield (cid, _text(about, required=True), _text(readers), _text(geo),
-                       date.fromisoformat(made_on))
+                yield "p", (cid, _text(about, required=True), _text(readers), _text(geo),
+                            date.fromisoformat(made_on), *(_text(v) for v in more))
             except (TypeError, ValueError) as exc:
                 raise BadSnapshot(f"строка {got + 1}: {exc}") from None
-        if got != count:
-            raise BadSnapshot(f"строк {got} из {count}")
+        if got != total:
+            raise BadSnapshot(f"строк {got} из {total}")
     except (OSError, EOFError, zlib.error, UnicodeDecodeError) as exc:
         raise BadSnapshot(f"поток повреждён ({type(exc).__name__})") from None
 
@@ -95,40 +115,61 @@ def _copy_line(row) -> str:
 
 
 def load(conn, stream) -> dict:
-    """Заменить содержимое таблицы снимком. Возвращает счётчики."""
+    """Заменить содержимое таблиц снимком. Возвращает счётчики."""
     with conn, conn.cursor() as cur:
         cur.execute("SET LOCAL lock_timeout = '10s'")
-        cur.execute("CREATE TEMP TABLE incoming (channel_id BIGINT PRIMARY KEY, about TEXT, "
-                    "readers TEXT, geo TEXT, made_on DATE) ON COMMIT DROP")
-        total, part = 0, []
+        head: dict = {}
+        parts: dict[str, list[str]] = {"p": [], "k": []}
+        totals = {"p": 0, "k": 0}
+        tables = {"p": "incoming", "k": "incoming_kind"}
+        cur.execute("CREATE TEMP TABLE incoming_kind (inn TEXT PRIMARY KEY, kind TEXT) ON COMMIT DROP")
 
-        def flush():
-            cur.copy_expert("COPY incoming FROM STDIN", io.StringIO("".join(part)))
-            part.clear()
+        def flush(key):
+            if parts[key]:
+                cur.copy_expert(f"COPY {tables[key]} FROM STDIN", io.StringIO("".join(parts[key])))
+                parts[key].clear()
 
-        for row in rows(stream):
-            part.append(_copy_line(row))
-            total += 1
-            if len(part) == 5000:
-                flush()
-        flush()
+        for key, row in rows(stream, head):
+            if not sum(totals.values()):
+                extra = ", advertised TEXT, avoid TEXT" if head["wide"] else ""
+                cur.execute("CREATE TEMP TABLE incoming (channel_id BIGINT PRIMARY KEY, about TEXT, "
+                            f"readers TEXT, geo TEXT, made_on DATE{extra}) ON COMMIT DROP")
+            parts[key].append(_copy_line(row))
+            totals[key] += 1
+            if len(parts[key]) == 5000:
+                flush(key)
+        flush("p")
+        flush("k")
         cur.execute("SELECT count(*) FROM public.channel_passport")
         before = cur.fetchone()[0]
-        if total < before * FLOOR:
-            raise BadSnapshot(f"в снимке {total} паспортов против {before} в таблице")
-        cur.execute("""
-            INSERT INTO public.channel_passport AS p
-            SELECT channel_id, about, readers, geo, made_on FROM incoming
+        if totals["p"] < before * FLOOR:
+            raise BadSnapshot(f"в снимке {totals['p']} паспортов против {before} в таблице")
+        fields = ["about", "readers", "geo", "made_on"] + (["advertised", "avoid"] if head["wide"] else [])
+        cur.execute(f"""
+            INSERT INTO public.channel_passport AS p (channel_id, {", ".join(fields)})
+            SELECT channel_id, {", ".join(fields)} FROM incoming
             ON CONFLICT (channel_id) DO UPDATE
-            SET about = EXCLUDED.about, readers = EXCLUDED.readers, geo = EXCLUDED.geo,
-                made_on = EXCLUDED.made_on
-            WHERE (p.about, p.readers, p.geo, p.made_on)
-                  IS DISTINCT FROM (EXCLUDED.about, EXCLUDED.readers, EXCLUDED.geo, EXCLUDED.made_on)
+            SET {", ".join(f"{f} = EXCLUDED.{f}" for f in fields)}
+            WHERE ({", ".join(f"p.{f}" for f in fields)})
+                  IS DISTINCT FROM ({", ".join(f"EXCLUDED.{f}" for f in fields)})
         """)
         written = cur.rowcount
         cur.execute("DELETE FROM public.channel_passport p WHERE NOT EXISTS "
                     "(SELECT 1 FROM incoming i WHERE i.channel_id = p.channel_id)")
-        return {"total": total, "written": written, "deleted": cur.rowcount}
+        out = {"total": totals["p"], "written": written, "deleted": cur.rowcount}
+        if totals["k"]:
+            cur.execute("SELECT count(*) FROM public.company_kind")
+            if totals["k"] < cur.fetchone()[0] * FLOOR:
+                raise BadSnapshot("компаний заметно меньше, чем в таблице")
+            cur.execute("""
+                INSERT INTO public.company_kind AS k (inn, kind) SELECT inn, kind FROM incoming_kind
+                ON CONFLICT (inn) DO UPDATE SET kind = EXCLUDED.kind, made_on = CURRENT_DATE
+                WHERE k.kind <> EXCLUDED.kind
+            """)
+            cur.execute("DELETE FROM public.company_kind k WHERE NOT EXISTS "
+                        "(SELECT 1 FROM incoming_kind i WHERE i.inn = k.inn)")
+            out["companies"] = totals["k"]
+        return out
 
 
 def main() -> int:

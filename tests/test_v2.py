@@ -1,0 +1,282 @@
+"""Новый фронт: переключатель, кэш, приватность, условия, страницы.
+
+Слой синтетический. Файл `front.sqlite` собирает настоящий `deploy/front_build.py`:
+страницы проверяются вместе со сборщиком, а не по выдуманному файлу.
+"""
+import importlib.util
+import re
+import sqlite3
+from datetime import timedelta
+from pathlib import Path
+from urllib.parse import quote
+
+import pytest
+
+from conftest import NOW
+
+ROOT = Path(__file__).resolve().parent.parent
+_spec = importlib.util.spec_from_file_location("front_build", ROOT / "deploy" / "front_build.py")
+builder = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(builder)
+
+NEW = {"X-Fomobase-UI": "2"}
+NEWS = "новости-и-сми"
+FIRM, SECOND, SOLE = "7700000001", "7700000002", "501234567890"
+SOLE_NAME = "Выдуманный Пётр Петрович"
+
+
+def seed(layer):
+    layer.city("kazan", "Казань", "Казани")
+    layer.city_section("", "kazan", channels=30)
+    layer.section("", NEWS, name="Новости и СМИ", channels=30)
+    for i in range(1, 31):
+        layer.channel(i, "tg" if i <= 20 else "vk", f"chan_{i}", display_name=f"Канал номер {i}",
+                      subscribers=1000 * i, views_organic=100 * i, coverage_ratio=10.0, city="Казань", city_slug="kazan", is_local=True,
+                      wowblogger_slug=f"slug-{i}" if i % 2 else None, blogger_id=i,
+                      adv_total=0, adv_returning=0, growth_28d=float(i))
+        layer.category(i, "Новости и СМИ", NEWS)
+    layer.advertiser(5, "ООО «ПРИМЕР»", inn=FIRM, ogrn="1127700000001", visits=3)
+    layer.advertiser(7, "ООО «ПРИМЕР»", inn=FIRM, ogrn="1127700000001")
+    layer.advertiser(5, "АО «ДРУГОЕ»", rank=2, inn=SECOND, ogrn="1127700000002")
+    layer.advertiser(5, SOLE_NAME, rank=3, inn=SOLE, ogrn="312770000000012", entity_type="fl")
+    layer.history(5, [((NOW - timedelta(days=90 - 10 * n)).date(), 5000 + 10 * n) for n in range(10)])
+    layer.post(5, "ad1", 2, is_ad=True, text="Рекламный <b>текст</b>")
+    layer.post(5, "plain1", 3)
+    with layer.conn.cursor() as cur:
+        cur.execute(f'UPDATE "{layer.schema}".channel SET adv_total = 3, adv_returning = 1 WHERE id = 5')
+        cur.execute(f'UPDATE "{layer.schema}".channel SET adv_total = 1 WHERE id = 7')
+        cur.execute("INSERT INTO public.channel_passport VALUES (5, 'Новости города', 'Горожане', NULL, "
+                    "'2026-12-05', 'Корм для собак, мебель', 'Политика')")
+        cur.execute("INSERT INTO public.company_kind (inn, kind) VALUES (%s, 'Образование')", (FIRM,))
+    layer.go_live()
+
+
+@pytest.fixture
+def path(tmp_path):
+    return tmp_path / "front.sqlite"
+
+
+@pytest.fixture
+def web(dsn, layer, make_client, path):
+    seed(layer)
+    assert builder.run(dsn, path, alert=pytest.fail)
+    return make_client(front_file=str(path))
+
+
+def get(web, url, **headers):
+    return web.get(url, headers={**NEW, **headers}, follow_redirects=False)
+
+
+PAGES = ["/", "/tg", "/?sort=rate", "/category/" + quote(NEWS), "/category/" + quote(NEWS) + "/vk", "/city/kazan",
+         "/tg/chan_5", "/vk/chan_21", "/compare", "/compare?ids=1,5", "/list", "/list?ids=5,7", "/rankings", "/topics",
+         "/cities", "/advertisers", f"/advertisers/{FIRM}", "/podborki", "/about", "/menu", "/privacy", "/report"]
+
+
+# ── переключатель ────────────────────────────────────────────────────────────
+
+def test_new_ui_sets_cookie_and_keeps_the_address(web):
+    r = web.get("/tg?ui=new&sort=subs_desc", follow_redirects=False)
+    assert (r.status_code, r.headers["location"]) == (302, "/tg?sort=subs_desc")
+    cookie = r.headers["set-cookie"]
+    assert "fb_ui=2" in cookie and "Max-Age=31536000" in cookie and "Secure" in cookie and "HttpOnly" in cookie
+    assert r.headers["cache-control"] == "no-store" and r.headers["x-accel-expires"] == "0"
+
+
+def test_old_ui_drops_the_cookie(web):
+    r = get(web, "/?ui=old")
+    assert r.status_code == 302 and r.headers["location"] == "/"
+    assert 'fb_ui=""' in r.headers["set-cookie"] and "Max-Age=0" in r.headers["set-cookie"]
+
+
+@pytest.mark.parametrize("path_", ["//evil.tld", "/\\evil.tld", "///evil.tld/x", "/%5Cevil.tld", "/%2Fevil.tld"])
+def test_switch_never_leads_outside(web, path_):
+    r = web.get("http://testserver" + path_ + "?ui=new", follow_redirects=False)
+    assert re.match(r"/(?![/\\])", r.headers["location"]), r.headers["location"]
+
+
+def test_cookie_alone_changes_nothing(web):
+    """Вид задаёт только заголовок nginx: по нему же разделён кэш."""
+    plain = web.get("/").text
+    assert web.get("/", headers={"Cookie": "fb_ui=2"}).text == plain
+    assert "/assets/v2/" not in plain
+    for url in ("/compare", "/list", "/rankings", "/topics", "/cities", "/advertisers", "/about", "/menu", "/api/count"):
+        assert web.get(url).status_code == 404, url
+
+
+def test_every_new_page_opens_and_stays_out_of_index(web):
+    for url in PAGES:
+        r = get(web, url)
+        assert r.status_code == 200, url
+        assert r.headers["x-robots-tag"] == "noindex, nofollow", url
+        assert "/assets/v2/v2.css?v=" in r.text and 'name="robots" content="noindex' in r.text, url
+        assert r.text.count("<h1") == 1, url
+    assert get(web, "/tg/nobody").status_code == get(web, "/nope").status_code == 404
+    assert "/compare" not in web.get("/sitemap.xml").text
+
+
+# ── 304 ──────────────────────────────────────────────────────────────────────
+
+def test_304_survives_only_the_same_view(web):
+    new, old = get(web, "/tg/chan_5"), web.get("/tg/chan_5")
+    assert get(web, "/tg/chan_5", **{"If-None-Match": new.headers["etag"]}).status_code == 304
+    assert "last-modified" not in new.headers
+    # После возврата к прежнему виду браузер пришлёт чужую метку: 304 показал бы новый вид.
+    headers = {"If-None-Match": new.headers["etag"], "If-Modified-Since": old.headers["last-modified"]}
+    assert web.get("/tg/chan_5", headers=headers).status_code == 200
+    assert get(web, "/tg/chan_5", **{"If-None-Match": old.headers["etag"],
+                                     "If-Modified-Since": old.headers["last-modified"]}).status_code == 200
+    assert web.get("/tg/chan_5", headers={"If-Modified-Since": old.headers["last-modified"]}).status_code == 304
+
+
+def test_filtered_pages_live_shorter_in_cache(web):
+    assert get(web, "/tg").headers["x-accel-expires"] == "3600"
+    assert get(web, "/tg?sort=rate").headers["x-accel-expires"] == "600"
+
+
+# ── приватность ──────────────────────────────────────────────────────────────
+
+def test_sole_traders_never_leak(web, path):
+    raw = path.read_bytes()
+    assert SOLE.encode() not in raw and SOLE_NAME.encode() not in raw
+    for url in PAGES + ["/advertisers?q=" + quote("Выдуманный")]:
+        text = get(web, url).text
+        assert SOLE not in text and "Выдуманный Пётр" not in text, url
+    card = get(web, "/tg/chan_5").text
+    assert "ОГРНИП 312770000000012" in card and "ООО «ПРИМЕР»" in card
+    assert get(web, f"/advertisers/{SOLE}").status_code == 404
+
+
+def test_post_text_is_escaped(web):
+    assert "Рекламный &lt;b&gt;текст&lt;/b&gt;" in get(web, "/tg/chan_5").text
+
+
+def test_only_known_scripts(web):
+    for url in PAGES:
+        for attrs, body in re.findall(r"<script\b([^>]*)>(.*?)</script>", get(web, url).text, re.S):
+            assert ('data-script="v2-boot"' in attrs or "/assets/v2/" in attrs or "googletagmanager.com" in attrs
+                    or "mc.yandex.ru/metrika" in body or "gtag('config'" in body), (url, attrs)
+
+
+# ── подбор ───────────────────────────────────────────────────────────────────
+
+def ids(text):
+    return [int(x) for x in re.findall(r'<tr class="row" data-id="(\d+)"', text)]
+
+
+def test_default_order_puts_orderable_with_ads_first(web):
+    text = get(web, "/").text
+    found = ids(text)
+    assert found[:2] == [7, 5] and all(i % 2 for i in found[:15]) and not any(i % 2 for i in found[15:])
+    assert text.count("договаривайтесь с владельцем") == 1
+    text = get(web, "/?sort=subs").text
+    assert ids(text) == list(range(30, 0, -1)) and "Вернуть порядок по умолчанию" in text
+
+
+@pytest.mark.parametrize("query,count", [
+    ("subs_min=29000", 2), ("subs_max=3000", 3), ("order=1", 15), ("adv_min=1", 2), ("ret=1", 1), ("product=" + quote("собаки, шины"), 1), ("product=" + quote("шины"), 0),
+    ("city=kazan&cat=" + quote(NEWS), 30), ("subs_min=5000&subs_max=7000&order=1", 2)])
+def test_conditions(web, query, count):
+    assert len(ids(get(web, "/?" + query).text)) == count
+    assert get(web, "/api/count?" + query).json() == {"n": count}
+
+
+def test_address_has_one_form(web):
+    assert get(web, "/?platform=vk&subs_min=&city=").headers["location"] == "/vk"
+    r = get(web, "/?utm_source=x&sort=rate")
+    assert (r.status_code, r.headers["location"]) == (302, "/?sort=rate")
+    assert get(web, "/?page=2").status_code == get(web, "/?page=0").status_code == 404
+    assert get(web, "/TG/x").status_code == 404
+    assert get(web, "/tg/CHAN_5").headers["location"] == "/tg/chan_5"
+
+
+def test_empty_result_offers_ways_out(web):
+    text = get(web, "/?subs_min=25000&adv_min=1").text
+    assert "По этим условиям каналов нет" in text and 'data-empty="subs_min,adv_min"' in text
+    assert 'href="/?adv_min=1"' in text and 'href="/?subs_min=25000"' in text
+
+
+# ── сравнение, список, рекламодатели ─────────────────────────────────────────
+
+def test_compare_and_list(web):
+    text = get(web, "/compare?ids=5,7,5,x,999999").text
+    assert text.count("data-remove=") == 2 and "1 из 3" in text
+    assert get(web, "/compare?ids=1,2,3,4,5,6").text.count("data-remove=") == 5
+    part = get(web, "/api/list?ids=7,5").text
+    assert ids(part) == [7, 5] and part.count("data-comment=") == 2 and "<html" not in part
+    assert "data-comment=" not in get(web, "/list?ids=7,5").text
+    rows = get(web, "/api/channels?ids=5").json()["rows"]
+    assert rows[0]["url"].endswith("/tg/chan_5") and rows[0]["adv"] == 3
+
+
+def test_passport_and_company_kind(web):
+    text = get(web, "/tg/chan_5").text
+    assert "Что уже рекламировали" in text and "Корм для собак, мебель" in text and "Что не подойдёт" in text
+    assert "Образование, определила нейросеть" in get(web, f"/advertisers/{FIRM}").text
+    assert "ООО «ПРИМЕР»" in get(web, "/advertisers?kind=" + quote("Образование")).text
+
+
+def test_advertisers(web):
+    assert get(web, "/advertisers?q=" + FIRM).headers["location"] == f"/advertisers/{FIRM}"
+    assert "ООО «ПРИМЕР»" in get(web, "/advertisers?q=" + quote("пример")).text
+    page = get(web, f"/advertisers/{FIRM}").text
+    assert "/tg/chan_5" in page and "/tg/chan_7" in page
+
+
+def test_card_names_the_market(web):
+    text = get(web, "/tg/chan_5").text
+    assert "Сравнение с рынком" in text and "utm_term=v2_card" in text and "Динамика подписчиков" in text
+    assert "Рекламных постов с маркировкой за полгода не нашли" in get(web, "/tg/chan_9").text
+
+
+# ── сбои ─────────────────────────────────────────────────────────────────────
+
+def test_without_the_file_new_front_is_503_and_old_works(layer, make_client, tmp_path):
+    seed(layer)
+    web = make_client(front_file=str(tmp_path / "nothing.sqlite"))
+    r = get(web, "/")
+    assert r.status_code == 503 and r.headers["x-accel-expires"] == "0"
+    assert web.get("/").status_code == 200
+
+
+def test_builder_keeps_the_file_when_channels_are_lost(dsn, layer, path):
+    seed(layer)
+    assert builder.run(dsn, path, alert=pytest.fail)
+    before = path.read_bytes()
+    with layer.conn.cursor() as cur:
+        cur.execute('UPDATE build_meta SET channels_total = 1000')
+    alerts = []
+    assert not builder.run(dsn, path, force=True, alert=alerts.append)
+    assert alerts and path.read_bytes() == before and not list(path.parent.glob("*.tmp"))
+
+
+def test_builder_skips_the_same_schema(dsn, layer, path):
+    seed(layer)
+    assert builder.run(dsn, path, alert=pytest.fail)
+    mark = path.stat().st_ino
+    assert builder.run(dsn, path, alert=pytest.fail) and path.stat().st_ino == mark
+    assert sqlite3.connect(path).execute("SELECT count(*) FROM ch").fetchone() == (30,)
+
+
+# ── события ──────────────────────────────────────────────────────────────────
+
+def test_every_event_has_a_goal_and_back():
+    spec = importlib.util.spec_from_file_location("metrika_goals", ROOT / "deploy" / "metrika_goals.py")
+    goals = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(goals)
+    sent = set()
+    for name in ("v2.js", "analytics.js"):
+        sent |= set(re.findall(r"goal\('([a-z_]+)'", (ROOT / "design-system" / "v2" / name).read_text("utf-8")))
+        sent |= set(re.findall(r"'data-goal', '([a-z_]+)'", (ROOT / "design-system" / "v2" / name).read_text("utf-8")))
+    for page in (ROOT / "app" / "templates" / "v2").glob("*.html"):
+        sent |= set(re.findall(r'data-goal(?:-open)?="([a-z_]+)"', page.read_text("utf-8")))
+    assert sent == set(goals.GOALS)
+    assert goals.missing([]) == goals.wanted() and len(goals.wanted()) == 19
+    assert goals.missing(goals.wanted()) == []
+
+
+def test_stamped_assets_are_cached_forever(web):
+    page = get(web, "/").text
+    css = re.search(r'href="(/assets/v2/v2\.css\?v=\w+)"', page)[1]
+    assert "immutable" in get(web, css).headers["cache-control"]
+    assert web.get("/assets/index.css?v=1").headers["cache-control"] == "no-cache"
+    assert web.get("/assets/v2/../../.env").status_code == 404

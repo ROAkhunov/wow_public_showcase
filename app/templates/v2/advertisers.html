@@ -1,0 +1,16 @@
+{% extends "v2/base.html" %}{% import "v2/_macros.html" as m with context %}
+{% block title %}Рекламодатели в каналах — Fomobase{% endblock %}
+{% block body %}
+<header class="ph"><div><h1>Рекламодатели</h1><p>Компании, чью рекламу нашли по маркировке за полгода. Размещений могло быть больше.</p></div></header>
+<div class="cond open"><form action="/advertisers"><div class="bar">
+<label class="f txt{% if asked %} on{% endif %}"><span>Название или ИНН</span><input name="q" value="{{ asked }}" placeholder="Любая компания" maxlength="80" style="border:0;background:none;padding:0;height:20px;width:100%"></label>
+<label class="f{% if topic %} on{% endif %}"><span>Тематика каналов</span><select name="cat"><option value="">Любая</option>{% for t in topics %}<option value="{{ t.slug }}"{% if t.slug == topic %} selected{% endif %}>{{ t.name }}</option>{% endfor %}</select></label>
+<label class="f{% if city %} on{% endif %}"><span>Город каналов</span><select name="city"><option value="">Любой</option>{% for c in cities %}<option value="{{ c.slug }}"{% if c.slug == city %} selected{% endif %}>{{ c.name }}</option>{% endfor %}</select></label>
+{% if kinds %}<label class="f{% if kind %} on{% endif %}"><span>Род занятий</span><select name="kind"><option value="">Любой</option>{% for k in kinds %}<option value="{{ k.kind }}"{% if k.kind == kind %} selected{% endif %}>{{ k.kind }}</option>{% endfor %}</select></label>{% endif %}
+</div><div class="go"><button class="bt bk">Показать</button>{% if asked or topic or city or kind %}<a class="u" href="/advertisers">Очистить</a>{% endif %}<span class="dim">Нашли <span class="n">{{ total | num }}</span> {{ plural(total, 'компанию', 'компании', 'компаний') }}</span></div></form></div>
+{% if items %}<div class="tw" style="padding:0 16px"><table class="d bars"><thead><tr><th>Компания</th><th style="width:38%">Каналов за полгода</th></tr></thead><tbody>
+{% for k in items %}<tr><td><a href="/advertisers/{{ k.inn }}" data-goal="advertiser_open" data-p='{"place":"advertisers"}'><b>{{ k.name }}</b></a><div class="sub">{{ k.kind or 'Род занятий не определили' }}</div></td><td><span><span class="n">{{ k.channels | num }}</span><i style="--w:{{ [100 * k.channels / widest, 1] | max | round(1) }}%"></i></span></td></tr>{% endfor %}</tbody></table>
+{% if sole and sole.ip_count %}<p class="second" style="padding:12px 0">Ещё {{ sole.ip_count | num }} ИП в {{ sole.ip_channels | num }} {{ plural(sole.ip_channels, 'канале', 'каналах', 'каналах') }}. Предпринимателей по именам не показываем.</p>{% endif %}</div>
+{{ m.pager(page, pages, page_link, total) }}{% if kinds %}<p class="note" style="padding:0 16px 20px">Род занятий определила нейросеть по текстам рекламы. Возможны неточности.</p>{% endif %}
+{% else %}<section class="empty"><h2>Компаний не нашли</h2><p>Проверьте название или уберите условие.</p><a class="bt" href="/advertisers">Все рекламодатели</a></section>{% endif %}
+{% endblock %}

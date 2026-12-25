@@ -1,0 +1,10 @@
+{% extends "v2/base.html" %}{% import "v2/_macros.html" as m with context %}
+{% block title %}Тематики каналов — Fomobase{% endblock %}
+{% macro col(key, name) %}<th class="r"{% if sort == key %} aria-sort="descending"{% endif %}><a href="{{ sort_link(key) }}">{{ name }} <i>{{ '↓' if sort == key else '↕' }}</i></a></th>{% endmacro %}
+{% block body %}
+<header class="ph"><div><h1>Тематики</h1><p>Канал может стоять в нескольких темах, поэтому сумма больше общего числа каналов.</p></div><div><a class="u" href="/podborki">Все подборки</a></div></header>
+{{ m.tabbar(tabs) }}
+<div class="tw" style="padding:0 16px"><table class="d" style="min-width:860px"><thead><tr><th style="width:28%">Тематика</th>{{ col('channels', 'Каналов') }}{{ col('views', 'Просмотров у поста') }}{{ col('ads', 'Размещали рекламу') }}{{ col('companies', 'Рекламодателей') }}{{ col('growing', 'Доля растущих каналов') }}{{ col('growth', 'Прирост за 28 дней') }}</tr></thead><tbody>
+{% for t in items %}<tr><td><a href="{{ t.url }}"><b>{{ t.name }}</b></a></td><td class="r n">{{ t.channels | num }}</td><td class="r n">{{ v2.short(t.views) }}</td><td class="r n">{{ v2.share(t.with_ads) }}</td><td class="r n">{{ t.companies | num }}</td><td class="r n">{{ v2.share(t.growing) }}</td><td class="r n">{{ v2.signed(t.g28) }}</td></tr>{% endfor %}</tbody></table></div>
+<p class="note" style="padding:14px 16px 24px;max-width:820px">Просмотры и прирост: медиана, у половины каналов больше, у половины меньше. Реклама и рекламодатели найдены по маркировке за полгода.</p>
+{% endblock %}

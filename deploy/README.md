@@ -271,3 +271,37 @@ sudo -u postgres psql -d showcase -c 'CREATE ROLE fomobase_passport LOGIN' \
 
 Убрать блок со всех карточек: остановить отправку у источника, `DELETE FROM public.channel_passport` и сброс кэша
 (`wow-showcase-cache-force`). В бэкап `public` данные этой таблицы не идут: источник пришлёт их заново.
+
+## Новый фронт (25.12.2026)
+
+Включить себе: `https://fomobase.ru/?ui=new`, вернуть прежний: `https://fomobase.ru/?ui=old`.
+**Выключить у всех сразу:** в `/etc/nginx/conf.d/fomobase-v2.conf` закомментировать `"2" "2";`, `nginx -t`, `systemctl reload nginx`.
+
+Первая установка, по порядку:
+
+```bash
+sudo -u postgres psql -d showcase -f deploy/migrations/2026-12-25_front_v2.sql   # таблицы от имени владельца базы
+# роль, которой сборщик файла читает базу коллектора: три таблицы, только чтение
+sudo -u postgres psql -d datacollector -c "CREATE ROLE fomobase_front LOGIN" -c "\\password fomobase_front" \
+  -c "ALTER ROLE fomobase_front SET default_transaction_read_only = on" \
+  -c "GRANT SELECT ON posts, post_advertisers, advertisers TO fomobase_front"
+# в .env сайта: FRONT_COLLECTOR_DSN — как SHOWCASE_DSN, но роль fomobase_front и база datacollector
+cp deploy/wow-showcase-front.{service,timer} /etc/systemd/system/ && systemctl daemon-reload
+systemctl start wow-showcase-front.service && systemctl enable --now wow-showcase-front.timer
+cp deploy/nginx-fomobase-v2.conf /etc/nginx/conf.d/fomobase-v2.conf              # и правки ниже
+```
+
+Боевые файлы nginx новее репозитория: правятся на месте, с копией. Нужно:
+
+- `fomobase-cache.conf`: `map $fomobase_filtered $fomobase_limit_key` → `map "$fb_ui$fomobase_filtered" $fomobase_limit_key`;
+  в `$fomobase_cache_control` строка `"~^200:/assets/v2/v2\.(css|js)$" "";` и такая же для `analytics.js` (срок ставит приложение);
+- сайт, все четыре `location` с `proxy_pass`: `proxy_set_header X-Fomobase-UI $fb_ui;`
+- `/search`, `/search/suggest`, `/`: `proxy_cache_key "$host$request_uri$fb_ui";`
+- `/`: `proxy_cache $fb_zone;`, `proxy_no_cache $fb_skip;`, `proxy_cache_bypass $fb_skip;`, `limit_req zone=fomobase_v2 burst=30 nodelay;`
+
+`/var/lib/wow-showcase/front.sqlite` пересобирает таймер `wow-showcase-front.timer` после смены схемы дампа, меньше 90%
+каналов — остаётся прежний файл и уходит алерт. Лог — `journalctl -u wow-showcase-front`, руками —
+`deploy/front_build.py --force`. Прогрева у нового вида нет, страницы живут в кэше час, с условиями — 10 минут.
+
+Цели Метрики создаёт `deploy/metrika_goals.py` по временному токену с правом `metrika:write`; повторный запуск дублей не делает.
+Паспорта приходят в формате 2: ещё `advertised`, `avoid` и `public.company_kind`; формат 1 тоже принимается.

@@ -131,3 +131,42 @@ def test_card_does_not_wait_for_a_locked_table(make_client, layer, base):
     assert answer.status_code == 200 and "card-passport" not in answer.text
     # Соединение вернулось в пул чистым: предел ожидания на нём не остался.
     assert "card-passport" in client.get("/tg/kazan_cook").text
+
+
+# ── формат 2: реклама, «не подойдёт» и род занятий (новый фронт) ─────────────
+
+COOK2 = COOK + ["Посуда, доставка продуктов", "Политика, азартные игры"]
+FIRM = ["7700000001", "Продукты и напитки"]
+
+
+def packed2(rows, firms=(), **head):
+    head = {"format": 2, "count": len(rows), "companies": len(firms), **head}
+    return packed(*rows, *firms, head=head)
+
+
+def select(conn, sql):
+    with conn, conn.cursor() as cur:
+        cur.execute(sql)
+        return cur.fetchall()
+
+
+def test_wide_snapshot_fills_both_tables(base):
+    assert load(base, packed2([COOK2], [FIRM])) == {"total": 1, "written": 1, "deleted": 0, "companies": 1}
+    assert select(base, "SELECT advertised, avoid FROM public.channel_passport") == [tuple(COOK2[5:])]
+    assert select(base, "SELECT inn, kind FROM public.company_kind") == [tuple(FIRM)]
+    # Прежний формат новых полей не знает и не стирает.
+    assert load(base, packed(COOK))["written"] == 0
+    assert select(base, "SELECT advertised FROM public.channel_passport") == [(COOK2[5],)]
+    assert select(base, "SELECT count(*) FROM public.company_kind") == [(1,)]
+
+
+@pytest.mark.parametrize("blob", [
+    packed2([COOK]), packed2([COOK2], [["770000000012", "Образование"]]), packed2([COOK2], [["7700000001", None]]),
+    packed2([COOK2], [FIRM], companies=2), packed2([COOK2], [FIRM], companies=0), packed(COOK2),
+    packed2([COOK2[:5] + ["Пишите @spam_name", None]])])
+def test_bad_wide_snapshot_changes_nothing(base, blob):
+    load(base, packed2([COOK2], [FIRM]))
+    with pytest.raises(loader.BadSnapshot):
+        load(base, blob)
+    assert select(base, "SELECT count(*) FROM public.company_kind") == [(1,)]
+    assert select(base, "SELECT avoid FROM public.channel_passport") == [(COOK2[6],)]

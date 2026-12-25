@@ -1,0 +1,3 @@
+{% extends "v2/base.html" %}
+{% block title %}{{ what }} — Fomobase{% endblock %}
+{% block body %}<section class="empty"><h1>{{ what }}</h1><p>{{ 'Попробуйте обновить её через минуту.' if broken else 'Проверьте адрес или начните с подбора.' }}</p><a class="bt bk" href="/">Подбор каналов</a></section>{% endblock %}

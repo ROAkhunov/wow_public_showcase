@@ -329,6 +329,42 @@ class Showcase:
             finally:
                 cur.execute("ROLLBACK")
 
+    # ── новый фронт ──────────────────────────────────────────────────────
+    def passports(self, ids: list[int]) -> dict[int, dict]:
+        """Паспорта каналов со всеми полями, какие есть в таблице."""
+        with self._raw_cursor() as cur:
+            cur.execute("BEGIN READ ONLY; SET LOCAL lock_timeout = '200ms'; "
+                        "SET LOCAL statement_timeout = '500ms'")
+            try:
+                cur.execute("SELECT * FROM public.channel_passport WHERE channel_id = ANY(%s)", (ids,))
+                return {r["channel_id"]: r for r in cur.fetchall()}
+            except (psycopg2.errors.UndefinedTable, psycopg2.errors.InsufficientPrivilege,
+                    psycopg2.errors.LockNotAvailable, psycopg2.errors.QueryCanceled) as exc:
+                log.warning("паспорта не прочитаны: %s", type(exc).__name__)
+                return {}
+            finally:
+                cur.execute("ROLLBACK")
+
+    def histories(self, ids: list[int]) -> dict[int, list[dict]]:
+        with self._cursor() as (cur, _):
+            return self._by_channel(cur, """
+                SELECT channel_id, point_date, subscribers FROM channel_history
+                WHERE channel_id = ANY(%s) AND subscribers IS NOT NULL ORDER BY point_date
+            """, ids)
+
+    def post_samples(self, channel_id: int, *, ads: int = 10, plain: int = 7) -> dict[str, list[dict]]:
+        """Последние рекламные и последние обычные посты канала."""
+        out = {}
+        with self._cursor() as (cur, _):
+            for key, is_ad, limit in (("ads", True, ads), ("plain", False, plain)):
+                cur.execute("""
+                    SELECT platform_post_id, text, url, nullif(views, 0) AS views, posted_at FROM channel_post
+                    WHERE channel_id = %s AND is_ad = %s
+                    ORDER BY posted_at DESC NULLS LAST, platform_post_id DESC LIMIT %s
+                """, (channel_id, is_ad, limit))
+                out[key] = cur.fetchall()
+        return out
+
     @staticmethod
     def _by_channel(cur, sql: str, ids: list[int], *extra) -> dict[int, list[dict]]:
         """Разложить пакетную выборку по каналам, сохранив порядок строк."""

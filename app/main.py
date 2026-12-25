@@ -35,6 +35,7 @@ from app.links import wow_url
 from app.query import (FLAGS, RANGES, SEARCH_SORT_NAMES, SEARCH_URL, SORT_NAMES, SORTS,
                        Filters, SearchQuery, parse, parse_search)
 from app.settings import PLATFORM_CODES, PLATFORM_NAMES, PLATFORMS, Settings, from_env
+from app.v2.app import UiSwitch, create_front
 from app.sitemap import (ADULT_CATEGORY, CITY_PLATFORMS, HUB_URL, MIN_LANDING_CHANNELS,
                          build_section_map, category_url, channel_path, city_pages,
                          city_totals, city_url, file_group, file_rows, group_files,
@@ -53,7 +54,8 @@ CLOSED = "noindex, nofollow"
 #: рядом с этими файлами лежат `specimen.html` и превью компонентов, а это
 #: лишние индексируемые страницы на публичном домене.
 PUBLIC_ASSETS = ("index.css", "tokens.css", "components.css", "fonts/fonts.css",
-                 "favicon.svg", "favicon.ico", "apple-touch-icon.png", "og-cover.png")
+                 "favicon.svg", "favicon.ico", "apple-touch-icon.png", "og-cover.png",
+                 "v2/v2.css", "v2/v2.js", "v2/analytics.js", "v2/mark.svg")
 
 
 #: сколько тематик стоит в колонке фильтров без раскрытия «Показать все»
@@ -219,9 +221,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return response
 
     def render(request: Request, template: str, status: int = 200, **context) -> HTMLResponse:
+        # Форма, «спасибо», политика и 404 служат обоим видам: у нового своя обёртка.
+        layout = "v2/base.html" if request.scope.get("fb_ui") else "base.html"
         return templates.TemplateResponse(
             request=request, name=template, status_code=status,
-            context={"noindex": settings.noindex, **context})
+            context={"noindex": settings.noindex, "layout": layout, **context})
 
     def not_found(request: Request, what: str = "Страница не найдена") -> HTMLResponse:
         return render(request, "404.html", status=404, what=what)
@@ -242,8 +246,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         Обход каталога это 143 тысячи страниц каждый раз заново; условный
         запрос экономит краулеру выкачку, а нам отдачу.
         """
-        if request.headers.get("if-none-match") == marks["ETag"]:
+        asked = request.headers.get("if-none-match")
+        if asked == marks["ETag"]:
             return Response(status_code=304, headers=marks)
+        if asked:
+            # Метка другая — страница другая, даже если дата та же: так бывает
+            # после возврата из нового вида (RFC 9110, 13.1.3).
+            return None
         since = request.headers.get("if-modified-since")
         if since:
             try:
@@ -729,7 +738,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # возвращается 304. Без заголовка браузер кэширует по своей эвристике,
         # и правка стилей доезжает до людей через сутки — PO 07.09 смотрел
         # новую разметку со старым CSS и видел сбитую вёрстку.
-        return FileResponse(target, headers={"Cache-Control": "no-cache"})
+        # У стилей и скриптов нового вида в адресе метка содержимого: поменялся
+        # файл — поменялся адрес, поэтому их можно не перепроверять никогда.
+        stamped = path in ("v2/v2.css", "v2/v2.js", "v2/analytics.js") and request.query_params.get("v")
+        return FileResponse(target, headers={
+            "Cache-Control": "public, max-age=31536000, immutable" if stamped else "no-cache"})
 
     # ── знак сайта ───────────────────────────────────────────────────────
     # Оба адреса браузер и iOS дёргают с корня сами, без ссылок в разметке,
@@ -1194,4 +1207,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         resp.headers["Retry-After"] = str(BUSY_RETRY_AFTER)
         return resp
 
+    # Новый фронт — отдельное приложение; переключатель стоит снаружи и отдаёт
+    # ему только посетителей с заголовком nginx (app/v2/app.py).
+    app.state.front = create_front(app, settings)
+    app.add_middleware(UiSwitch, front=app.state.front)
     return app

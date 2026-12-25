@@ -1,0 +1,317 @@
+/* Новый фронт: выбор строк, сравнение, «Мой список», CSV, подсказки, условия.
+   Всё хранится в браузере, на сервер уходят только номера каналов. */
+(function () {
+  'use strict';
+  var d = document, $ = function (s, r) { return (r || d).querySelector(s); };
+  var all = function (s, r) { return Array.prototype.slice.call((r || d).querySelectorAll(s)); };
+  var goal = function (n, p) { if (window.fbGoal) window.fbGoal(n, p); };
+  var MAX_CMP = 5, MAX_LIST = 200, NB = '\u00a0';
+
+  // ── хранилище: в приватном режиме может быть недоступно, тогда живём без него
+  function load(key, empty) {
+    try { var v = JSON.parse(localStorage.getItem(key)); return Array.isArray(v) ? v : empty; } catch (e) { return empty; }
+  }
+  function save(key, v) { try { localStorage.setItem(key, JSON.stringify(v)); return true; } catch (e) { return false; } }
+  var ok = function (n) { return typeof n === 'number' && n > 0 && n % 1 === 0; };
+  function cmp() { return load('fb.compare', []).filter(ok).slice(0, MAX_CMP); }
+  function list() {
+    return load('fb.list', []).filter(function (r) { return r && ok(r.id); })
+      .map(function (r) { return { id: r.id, c: typeof r.c === 'string' ? r.c.slice(0, 300) : '' }; });
+  }
+
+  // ── слова
+  function plural(n, a, b, c) { var t = n % 100, o = n % 10; return t > 10 && t < 20 ? c : o === 1 ? a : o > 1 && o < 5 ? b : c; }
+  function group(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, NB); }
+  function short(n) {
+    if (n >= 999500) return (n / 1e6).toFixed(1).replace('.', ',').replace(',0', '') + NB + 'млн';
+    return n >= 1e5 ? Math.round(n / 1000) + NB + 'тыс.' : group(Math.round(n));
+  }
+  var channels = function (n) { return n + ' ' + plural(n, 'канал', 'канала', 'каналов'); };
+
+  var toastTimer;
+  function toast(text) {
+    var t = $('.toast') || d.body.appendChild(d.createElement('div'));
+    t.className = 'toast'; t.textContent = text; t.hidden = false; $('#say').textContent = text;
+    clearTimeout(toastTimer); toastTimer = setTimeout(function () { t.hidden = true; }, 3500);
+  }
+
+  function counts() {
+    var n = { compare: cmp().length, list: list().length };
+    all('[data-count]').forEach(function (el) { el.textContent = n[el.getAttribute('data-count')] || ''; });
+    all('a[data-nav=compare]').forEach(function (a) { a.href = '/compare' + (n.compare ? '?ids=' + cmp().join(',') : ''); });
+    all('[data-act=one-compare]').forEach(function (b) { b.textContent = cmp().indexOf(+b.dataset.id) < 0 ? 'Сравнить' : 'В сравнении'; });
+    all('[data-act=one-list]').forEach(function (b) {
+      b.textContent = list().some(function (r) { return r.id === +b.dataset.id; }) ? 'В списке' : 'В мой список';
+    });
+  }
+
+  function addToList(ids, place) {
+    var rows = list(), had = rows.length;
+    ids.forEach(function (id) { if (rows.length < MAX_LIST && !rows.some(function (r) { return r.id === id; })) rows.push({ id: id, c: '' }); });
+    if (!save('fb.list', rows)) return toast('Браузер не даёт сохранять данные сайта');
+    var added = rows.length - had;
+    if (added) goal('list_add', { place: place, count: added });
+    toast(added ? 'В список добавлено: ' + channels(added) : had >= MAX_LIST ? 'В списке уже ' + MAX_LIST + ' каналов, больше не поместится' : 'Уже в списке');
+    counts();
+  }
+  function openCompare(ids) { save('fb.compare', ids); location.href = '/compare?ids=' + ids.join(','); }
+
+  // ── выбор строк
+  var panel = $('[data-picks]'), place = panel && panel.getAttribute('data-picks'), selectedOnce = false;
+  function picked() { return all('.t tr.sel'); }
+  function ids(rows) { return rows.map(function (r) { return +r.dataset.id; }); }
+  function refresh() {
+    if (!panel) return;
+    var rows = picked(), n = rows.length;
+    panel.hidden = !n;
+    if (!n) return;
+    $('[data-picked]', panel).textContent = plural(n, 'Выбран', 'Выбрано', 'Выбрано') + ' ' + channels(n);
+    var seen = rows.filter(function (r) { return r.dataset.v !== ''; });
+    var sum = function (rs, k) { return rs.reduce(function (s, r) { return s + (+r.dataset[k] || 0); }, 0); };
+    var one = rows.every(function (r) { return r.dataset.pf === rows[0].dataset.pf; });
+    // Просмотры разных площадок не складываются: каждая считает их по-своему.
+    $('[data-sum]', panel).textContent = (one && seen.length ? 'Просмотров у поста ' + short(sum(seen, 'v')) +
+      (seen.length < n ? ' (у ' + seen.length + ' из ' + n + ')' : '') + ', п' : 'П') + 'одписчиков ' + short(sum(rows, 's'));
+    var b = $('[data-act=compare]', panel);
+    b.disabled = n < 2 || n > MAX_CMP;
+    b.title = b.disabled ? 'Для сравнения нужно от двух до пяти каналов' : '';
+  }
+  d.addEventListener('change', function (e) {
+    var box = e.target;
+    if (box.classList.contains('ck') && box.closest('.pick')) {
+      box.closest('tr').classList.toggle('sel', box.checked);
+      if (box.checked && !selectedOnce) { selectedOnce = true; goal('channel_select', { place: place }); }
+      refresh();
+    }
+  });
+  function clear() { picked().forEach(function (r) { r.classList.remove('sel'); $('.ck', r).checked = false; }); refresh(); }
+  // «Назад» в браузере возвращает галочки, а не классы строк.
+  function restore() { all('.t .pick .ck').forEach(function (b) { b.closest('tr').classList.toggle('sel', b.checked); }); refresh(); }
+
+  // ── CSV: комментарии добавляются здесь и никуда не отправляются
+  function cell(v) {
+    if (v === null || v === undefined) v = '';
+    if (typeof v === 'number') return String(v).replace('.', ',');
+    v = String(v);
+    // Ячейку с «=», «+», «-», «@» в начале Excel посчитал бы формулой.
+    if (/^[\s]*[=+\-@\t\r]/.test(v)) v = "'" + v;
+    return /[";\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v;
+  }
+  function csv(want, from) {
+    fetch('/api/channels?ids=' + want.join(',')).then(function (r) { if (!r.ok) throw 0; return r.json(); }).then(function (data) {
+      var notes = {}; list().forEach(function (r) { notes[r.id] = r.c; });
+      var lines = [['Канал', 'Адрес', 'Площадка', 'Просмотров у поста', 'Просмотров у рекламы, примерно', 'Видят пост, %', 'Подписчиков', 'Прирост за 90 дней, %', 'Рекламодателей за полгода', 'Тема', 'Город', 'Можно заказать', 'Комментарий', 'Дата данных']];
+      data.rows.forEach(function (r) {
+        lines.push([r.name, r.url, r.platform, r.views, r.ad, r.rate, r.subs, r.grow, r.adv, r.topic, r.city, r.order ? 'да' : 'нет', notes[r.id] || '', data.date]);
+      });
+      var text = '\ufeff' + lines.map(function (l) { return l.map(cell).join(';'); }).join('\r\n');
+      var a = d.createElement('a');
+      a.href = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }));
+      a.download = 'fomobase-' + data.date + '.csv';
+      d.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(a.href); }, 5000);
+      goal('csv_download', { place: from, count: data.rows.length });
+    }).catch(function () { toast('Не получилось собрать файл, попробуйте ещё раз'); });
+  }
+
+  // ── свой список
+  var own = $('[data-own]');
+  function showList() {
+    if (!own) return;
+    var rows = list(), acts = $('[data-list-acts]'), empty = $('[data-list-empty]');
+    acts.hidden = !rows.length; empty.hidden = !!rows.length;
+    if (!rows.length) { own.innerHTML = ''; refresh(); return; }
+    fetch('/api/list?ids=' + rows.map(function (r) { return r.id; }).join(',')).then(function (r) { if (!r.ok) throw 0; return r.text(); }).then(function (html) {
+      own.innerHTML = html; avatars(own); refresh();
+      all('[data-comment]', own).forEach(function (b) {
+        var r = rows.filter(function (x) { return x.id === +b.dataset.comment; })[0];
+        if (r && r.c) b.textContent = r.c;
+      });
+    }).catch(function () { own.innerHTML = '<p class="empty">Список сейчас не открывается, но он сохранён. Обновите страницу через минуту.</p>'; });
+  }
+  function edit(button) {
+    var id = +button.dataset.comment, rows = list(), r = rows.filter(function (x) { return x.id === id; })[0];
+    if (!r) return;
+    var input = d.createElement('input'), done = false;
+    input.className = 'cm ym-disable-keys ym-hide-content'; input.maxLength = 300; input.value = r.c; input.setAttribute('aria-label', 'Комментарий к каналу');
+    button.replaceWith(input); input.focus();
+    var finish = function (keep) {
+      if (done) return; done = true;
+      if (keep) { r.c = input.value.trim(); save('fb.list', rows); }
+      button.textContent = r.c || 'Добавить комментарий'; input.replaceWith(button);
+    };
+    input.addEventListener('blur', function () { finish(true); });
+    input.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); finish(e.key === 'Enter'); button.focus(); }
+    });
+  }
+  function copy(text) {
+    if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text);
+    return new Promise(function (yes, no) {
+      var t = d.createElement('textarea'); t.value = text; d.body.appendChild(t); t.select();
+      var done = d.execCommand('copy'); t.remove(); done ? yes() : no();
+    });
+  }
+
+  var acts = {
+    clear: clear,
+    csv: function () { csv(ids(picked()), place); },
+    list: function () { addToList(ids(picked()), place); clear(); },
+    compare: function () { openCompare(ids(picked())); },
+    drop: function () {
+      var gone = ids(picked());
+      save('fb.list', list().filter(function (r) { return gone.indexOf(r.id) < 0; })); counts(); showList();
+      toast('Убрано: ' + channels(gone.length));
+    },
+    wipe: function () {
+      if (!confirm('Очистить список? Комментарии тоже удалятся.')) return;
+      save('fb.list', []); counts(); showList();
+    },
+    share: function () {
+      var rows = list();
+      copy(location.origin + '/list?ids=' + rows.map(function (r) { return r.id; }).join(',') + '&ui=new').then(function () {
+        toast('Ссылка скопирована. Комментарии в неё не попадают.'); goal('list_share', { count: rows.length });
+      }, function () { toast('Браузер не дал скопировать ссылку'); });
+    },
+    'csv-list': function () { csv(list().map(function (r) { return r.id; }), 'list'); },
+    'save-shared': function (b) { addToList(b.dataset.ids.split(',').map(Number).filter(ok), 'shared'); },
+    'one-list': function (b) {
+      var id = +b.dataset.id, rows = list(), left = rows.filter(function (r) { return r.id !== id; });
+      if (left.length === rows.length) return addToList([id], 'card');
+      save('fb.list', left); counts(); toast('Убрано из списка');
+    },
+    'one-compare': function (b) {
+      var id = +b.dataset.id, set = cmp(), at = set.indexOf(id);
+      if (at >= 0) { set.splice(at, 1); toast('Убрано из сравнения'); }
+      else if (set.length >= MAX_CMP) return toast('В сравнении уже пять каналов, уберите один');
+      else { set.push(id); toast(set.length > 1 ? 'Добавлено. В сравнении ' + channels(set.length) : 'Добавлено в сравнение. Выберите ещё канал'); }
+      save('fb.compare', set); counts();
+    }
+  };
+  d.addEventListener('click', function (e) {
+    var b = e.target.closest('[data-act]');
+    if (b && acts[b.dataset.act]) return acts[b.dataset.act](b);
+    if ((b = e.target.closest('[data-comment]'))) return edit(b);
+    if ((b = e.target.closest('[data-remove]'))) {
+      var left = cmp().filter(function (i) { return i !== +b.dataset.remove; });
+      save('fb.compare', left); location.href = '/compare' + (left.length ? '?ids=' + left.join(',') : ''); return;
+    }
+    if ((b = e.target.closest('[data-dense]'))) {
+      var on = b.dataset.dense === '1';
+      d.documentElement.classList.toggle('dense', on);
+      try { localStorage.setItem('fb.dense', on ? '1' : '0'); } catch (x) {}
+      dense(); return;
+    }
+    if ((b = e.target.closest('[data-open-cond]'))) { var c = $('.cond'); c.classList.toggle('open'); b.setAttribute('aria-expanded', c.classList.contains('open')); return; }
+    all('details.dd[open]').forEach(function (x) { if (!x.contains(e.target)) x.open = false; });
+  });
+  function dense() {
+    var on = d.documentElement.classList.contains('dense');
+    all('[data-dense]').forEach(function (b) { b.setAttribute('aria-pressed', (b.dataset.dense === '1') === on); });
+  }
+
+  // ── сравнение: адрес главнее сохранённого
+  var box = $('[data-compare]');
+  if (box) {
+    var shown = box.dataset.compare ? box.dataset.compare.split(',').map(Number) : [];
+    if (shown.length) { save('fb.compare', shown); if (shown.length > 1) goal('compare_open', { count: shown.length }); }
+    else if (cmp().length && !/[?&]ids=/.test(location.search)) location.replace('/compare?ids=' + cmp().join(','));
+  }
+
+  // ── условия: число на кнопке, отправка без пустых полей
+  var form = $('[data-cond]');
+  function query() {
+    var p = new URLSearchParams();
+    new FormData(form).forEach(function (v, k) { if (String(v).trim()) p.append(k, String(v).trim()); });
+    return p;
+  }
+  function apply() {
+    var p = query(), fields = [];
+    p.forEach(function (v, k) { if (!/^(platform|sort|dir)$/.test(k)) fields.push(k.replace(/_(min|max)$/, '')); });
+    goal('filter_apply', { fields: fields.filter(function (f, i) { return fields.indexOf(f) === i; }).sort().join(',') });
+    location.href = form.getAttribute('action') + (p.toString() ? '?' + p : '');
+  }
+  if (form) {
+    var wide = window.matchMedia('(min-width:821px)'), timer, asked = 0, ranking = form.getAttribute('action') === '/rankings';
+    var go = $('.go', form), more = $('#more');
+    go.classList.add('auto');
+    if (more.hasAttribute('data-has')) more.checked = wide.matches && /[?&](views|rate|grow|adv|product|ret|adviews|siblings)/.test(location.search);
+    form.addEventListener('submit', function (e) { e.preventDefault(); apply(); });
+    form.addEventListener('change', function (e) {
+      var bar = e.target.closest('.bar');
+      if (wide.matches && !more.checked && bar && (e.target.tagName === 'SELECT' || e.target.name === 'order')) return apply();
+      recount();
+    });
+    form.addEventListener('input', recount);
+    more.addEventListener('change', recount);
+  }
+  function recount() {
+    if (ranking) return;
+    clearTimeout(timer);
+    timer = setTimeout(function () {
+      var mine = ++asked, p = query(); p.delete('sort'); p.delete('dir');
+      fetch('/api/count?' + p).then(function (r) { if (!r.ok) throw 0; return r.json(); }).then(function (x) {
+        if (mine === asked) all('[data-show]', form).forEach(function (b) { b.textContent = 'Показать ' + group(x.n); });
+      }).catch(function () { all('[data-show]', form).forEach(function (b) { b.textContent = 'Показать'; }); });
+    }, 350);
+  }
+
+  // ── подсказки поиска
+  all('[data-find]').forEach(function (f, n) {
+    var input = $('input', f), pop = null, at = -1, wait, turn = 0;
+    input.setAttribute('role', 'combobox'); input.setAttribute('aria-expanded', 'false'); input.setAttribute('aria-controls', 'pop' + n);
+    function close() { if (pop) pop.remove(); pop = null; at = -1; input.setAttribute('aria-expanded', 'false'); input.removeAttribute('aria-activedescendant'); }
+    function show(items) {
+      close(); if (!items.length) return;
+      pop = d.createElement('div'); pop.className = 'pop'; pop.id = 'pop' + n; pop.setAttribute('role', 'listbox');
+      items.forEach(function (it, i) {
+        var a = d.createElement('a'); a.href = it.url; a.id = 'pop' + n + '-' + i; a.setAttribute('role', 'option'); a.tabIndex = -1;
+        a.setAttribute('data-goal', 'suggest_click'); a.setAttribute('data-p', JSON.stringify({ platform: it.platform }));
+        var pic = d.createElement(it.avatar ? 'img' : 'span'); pic.className = 'av s28';
+        if (it.avatar) { pic.src = it.avatar; pic.alt = ''; pic.dataset.i = it.initials; } else pic.textContent = it.initials;
+        var name = d.createElement('span'); name.className = 'el'; name.textContent = it.name;
+        var note = d.createElement('span'); note.className = 'note n'; note.textContent = it.code + ', ' + it.subs;
+        a.append(pic, name, note); pop.append(a);
+      });
+      f.append(pop); avatars(pop); input.setAttribute('aria-expanded', 'true');
+    }
+    input.addEventListener('input', function () {
+      clearTimeout(wait); var q = input.value.trim(), mine = ++turn;
+      if (q.length < 2) return close();
+      wait = setTimeout(function () {
+        fetch('/search/suggest?q=' + encodeURIComponent(q)).then(function (r) { return r.ok ? r.json() : { items: [] }; })
+          .then(function (x) { if (mine === turn && d.activeElement === input) show(x.items); }).catch(close);
+      }, 180);
+    });
+    input.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') return close();
+      if (!pop || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'Enter')) return;
+      var links = all('a', pop);
+      if (e.key === 'Enter') { if (at >= 0) { e.preventDefault(); links[at].click(); } return; }
+      e.preventDefault(); at = (at + (e.key === 'ArrowDown' ? 1 : links.length)) % links.length;
+      links.forEach(function (a, i) { a.classList.toggle('on', i === at); a.setAttribute('aria-selected', i === at); });
+      input.setAttribute('aria-activedescendant', links[at].id);
+    });
+    input.addEventListener('blur', function () { turn++; setTimeout(close, 200); });
+  });
+
+  // ── картинка не открылась: вместо неё буквы
+  function letters(img) { var s = d.createElement('span'); s.className = img.className; s.textContent = img.dataset.i; if (img.parentNode) img.replaceWith(s); }
+  function avatars(root) {
+    all('img[data-i]', root).forEach(function (img) {
+      if (img.complete && !img.naturalWidth && img.currentSrc) letters(img); else img.addEventListener('error', function () { letters(img); });
+    });
+  }
+
+  // ── плашка cookie: отметка общая с прежним видом
+  var note = $('#cookie-notice'), seen = false;
+  try { seen = localStorage.getItem('fomobase.cookie-notice') === '1'; } catch (e) {}
+  if (!seen) {
+    note.hidden = false;
+    $('#cookie-notice-ok').addEventListener('click', function () { try { localStorage.setItem('fomobase.cookie-notice', '1'); } catch (e) {} note.hidden = true; });
+  }
+
+  window.addEventListener('pageshow', function () { counts(); restore(); });
+  window.addEventListener('storage', counts);
+  counts(); dense(); avatars(d); restore(); showList();
+})();

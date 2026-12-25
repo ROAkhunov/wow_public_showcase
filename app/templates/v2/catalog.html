@@ -1,0 +1,12 @@
+{% extends "v2/base.html" %}{% import "v2/_macros.html" as m with context %}
+{% block title %}{{ found.total | num }} {{ heading }} — Fomobase{% endblock %}
+{% block body %}
+<header class="ph"><div><h1>{% if found.total %}<span class="n">{{ found.total | num }}</span> {{ heading }}{% else %}Каналов не нашли{% endif %}</h1><p>Отметьте несколько каналов, чтобы сравнить их или сохранить в список</p></div></header>
+{{ m.conditions(cond) }}
+{{ m.tabbar(tabs, dense=true, note='' if q.sort else 'Сначала каналы с заказом и рекламодателями') }}
+{% if stats and not q.more and q.page == 1 and theme %}<section class="sec">{{ m.stats(stats) }}<p class="note" style="margin-top:10px">Показатели всей темы. <a class="u" href="{{ v2.topic_url(theme.slug, q.platform) }}">Страница темы</a></p></section>{% endif %}
+{% if q.sort %}<p class="note" style="padding:8px 16px"><a class="u" href="{{ default_link }}">Вернуть порядок по умолчанию</a></p>{% endif %}
+{% if found.total %}{{ m.channels(rows, settings.avatar_base, q, sort_link) }}{{ m.pager(q.page, found.pages, page_link, found.total, settings.page_size) }}
+{% else %}<section class="empty" data-empty="{{ empty_params }}"><h2>По этим условиям каналов нет</h2><p>{% if fewer %}Уберите условие. Рядом видно, сколько каналов найдётся.{% else %}Уберите несколько условий сразу или начните подбор заново.{% endif %}</p><div class="list">{% for f in fewer %}<a class="bt quiet" href="{{ f.url }}"><span>{{ f.label[0] | upper }}{{ f.label[1:] }}</span><span class="n dim">{{ f.n | num }}</span></a>{% endfor %}<a class="u" href="/">Очистить все условия</a></div></section>{% endif %}
+{% endblock %}
+{% block picks %}{{ m.picks('catalog') }}{% endblock %}
