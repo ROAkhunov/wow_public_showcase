@@ -177,7 +177,7 @@ def test_default_order_puts_orderable_with_ads_first(web):
     text = get(web, "/").text
     found = ids(text)
     assert found[:2] == [7, 5] and all(i % 2 for i in found[:15]) and not any(i % 2 for i in found[15:])
-    assert text.count("Дальше каналы, которых нет в каталоге WOWBLOGGER") == 1
+    assert text.count("Дальше каналы, которые через Fomobase заказать нельзя") == 1
     text = get(web, "/?sort=subs").text
     assert ids(text) == list(range(30, 0, -1)) and "Вернуть порядок по умолчанию" in text
 
@@ -680,11 +680,9 @@ def test_order_button_is_on_the_first_screen_and_counted(web):
     assert "Заказать рекламу" in text and 'data-goal="order_click"' in button[0]
     assert text.index("<h1") < button.start() < text.index("Кто читает") < text.index("Канал в цифрах")
     assert "wowblogger.ru/bloggers/slug-5?" in button[0]
-    # Канала нет в каталоге WOWBLOGGER: кнопка есть, ведёт на заявку и считается так же (решение CEO 26.12.2026).
+    # Канала нет в каталоге WOWBLOGGER: кнопки нет, есть подсказка (решение CEO 26.12.2026).
     text = get(web, "/tg/chan_6").text
-    button = re.search(r'<a class="cta"[^>]*>', text)[0]
-    assert "wowblogger.ru/?consultationModal=true&amp;" in button and "utm_content=tg%2Fchan_6" in button
-    assert 'data-goal="order_click"' in button and '"kind":"request"' in button and "нет в каталоге WOWBLOGGER" in text
+    assert 'class="cta"' not in text and "consultationModal" not in text and "Договаривайтесь напрямую с владельцем" in text
     js = (ROOT / "design-system" / "v2" / "analytics.js").read_text("utf-8")
     assert "'reachGoal', name" in js and "gtag('event', name" in js
 

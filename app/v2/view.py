@@ -12,7 +12,7 @@ from urllib.parse import quote
 
 from app import texts as tx
 from app.format import MONTHS, NBSP, num, plural
-from app.links import consult_url, wow_url
+from app.links import wow_url
 from app.search import normalize, stem, words
 from app.settings import PLATFORM_CODES, PLATFORM_NAMES, PLATFORMS
 from app.topics import city_heading
@@ -65,7 +65,7 @@ TIPS = {
     "max": "В MAX просмотры видны не у всех каналов. Смотрите на прирост и рекламодателей.",
     "noviews": "Просмотров этого канала нет в открытых данных.",
     "none": "Рекламы с маркировкой за полгода не нашли. Немаркированные посты мы не видим.",
-    "own": "Этого канала нет в каталоге WOWBLOGGER. На странице канала можно оставить заявку.",
+    "own": "Через Fomobase этот канал заказать нельзя. Договаривайтесь напрямую с владельцем.",
     "more": "Автор ведёт каналы и на других площадках.",
     "rank": "Среди каналов этой темы на той же площадке.",
     "rank_city": "Среди каналов этого города на той же площадке.",
@@ -221,9 +221,6 @@ def source_url(row: dict, url: str | None) -> str | None:
 
 
 def order_url(row: dict, place: str) -> str:
-    """Заказ канала; нет его в каталоге WOWBLOGGER — заявка на консультацию."""
-    if not row["slug"]:
-        return consult_url(f"{row['platform']}/{row['uname']}", f"v2_{place}_request")
     return wow_url(row["slug"], f"v2_{place}", row["blogger_id"])
 
 
@@ -406,7 +403,7 @@ def about_block(kind: str, q, group: dict, whole: dict, largest: list[dict], com
             answer += " Чаще всего встречаются " + tx._and([c["name"] for c in companies]) + "."
         asked.append((f"Кто покупает рекламу в каналах {there}?", answer))
     asked.append(("Как заказать рекламу?", "Нажмите «Заказать» в строке канала, заказ оформляется на WOWBLOGGER. "
-                                           "Канала нет в каталоге: оставьте заявку на его странице."))
+                                           "Если кнопки нет, договаривайтесь с владельцем канала."))
     return dict(title=f"Реклама в каналах {there}", text=" ".join(text), asked=asked, largest=[
         dict(name=r["name"], url=channel_url(r), subs=f"{short(r['subs'])} {plural_short(r['subs'])}")
         for r in largest])

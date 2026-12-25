@@ -925,7 +925,7 @@ def create_front(old: FastAPI, settings: Settings) -> FastAPI:
         text = passport.get("about") or clip(strip_ad_contacts(full["description"] or ""), 220)
         return dict(
             c=c, full=full, source=source, theme=theme, usual=whole, name=c["name"], initials=view.initials(c["name"]),
-            order=view.order_url(c, "card"), text=text, passport=passport,
+            order=view.order_url(c, "card") if c["slug"] else None, text=text, passport=passport,
             rank=rank, more=[m for m in more if any(n for _, _, n in m["links"])], trail=trail,
             title=channel_title(full["display_name"], full["username"], platform),
             description=view.channel_description(c, text),

@@ -9,7 +9,7 @@
 
 {% macro ratebar(b) %}{% if b %}<span class="rb" data-tip="{{ b.tip }}" role="img" aria-label="{{ b.tip }}">{% if b.width %}<i{% if b.low %} class="lo"{% endif %} style="left:{{ b.left }}px;width:{{ b.width }}px"></i>{% endif %}{% if b.cut is not none %}<u style="left:{{ b.cut }}px"></u>{% endif %}</span>{% endif %}{% endmacro %}
 
-{% macro order(r, place) %}{% if r.order %}<a class="ord" href="{{ r.order }}" target="_blank" rel="sponsored nofollow noopener" data-goal="order_click" data-p='{"place":"{{ place }}","platform":"{{ r.platform }}"}'>Заказать</a>{% else %}<a class="own" href="{{ r.url }}" {{ t('own') }}>заказ<br>по заявке</a>{% endif %}{% endmacro %}
+{% macro order(r, place) %}{% if r.order %}<a class="ord" href="{{ r.order }}" target="_blank" rel="sponsored nofollow noopener" data-goal="order_click" data-p='{"place":"{{ place }}","platform":"{{ r.platform }}"}'>Заказать</a>{% else %}<span class="own" {{ t('own') }}>заказ<br>у владельца</span>{% endif %}{% endmacro %}
 
 {% macro head(key, name, note='', q=none, sort_link=none, cls='') %}
 <th scope="col" class="{{ cls }}"{% if q and q.sort == key %} aria-sort="{{ 'ascending' if q.ascending else 'descending' }}"{% endif %}>{% if sort_link %}<a href="{{ sort_link(key) }}" rel="nofollow" {{ t(key) }} data-goal="sort_change" data-p='{"column":"{{ key }}"}'>{{ name }}<i>{% if q and q.sort == key %}{{ '↑' if q.ascending else '↓' }}{% else %}↕{% endif %}</i></a>{% else %}<span {{ t(key) }}>{{ name }}</span>{% endif %}{% if key == 'rate' %}<small class="ax"><span>ниже</span><span></span><span>выше обычного</span></small>{% elif note %}<small>{{ note }}</small>{% endif %}</th>
@@ -28,7 +28,7 @@
 <th class="c-o"><span class="vh">Заказ</span></th></tr></thead>
 <tbody>
 {% for r in rows %}
-{% if r.divider %}<tr class="div"><td class="div" colspan="8">Дальше каналы, которых нет в каталоге WOWBLOGGER: заявку можно оставить на странице канала</td></tr>{% endif %}
+{% if r.divider %}<tr class="div"><td class="div" colspan="8">Дальше каналы, которые через Fomobase заказать нельзя: договаривайтесь с владельцем</td></tr>{% endif %}
 <tr class="row" data-id="{{ r.id }}" data-pf="{{ r.platform }}" data-v="{{ r.views if r.views is not none else '' }}" data-s="{{ r.subs or 0 }}">
 <td class="pick"><label><input class="ck" type="checkbox" aria-label="Выбрать {{ r.name }}"></label></td>
 <td class="name"><div class="who"><a class="pic" href="{{ r.url }}" tabindex="-1" aria-hidden="true">{{ ava(r, '', base) }}</a><div><div class="nm"><a class="el" href="{{ r.url }}" data-main data-peek="{{ r.id }}">{{ r.name }}</a><a class="plat" href="{{ r.url }}" tabindex="-1" aria-label="{{ r.name }}, {{ r.code }}">{{ pf(r.platform) }}<span class="code"> {{ r.code }}</span></a>{% if r.siblings %}<span class="plat dt" {{ t('more') }}>+ ещё</span>{% endif %}</div>
