@@ -258,6 +258,7 @@ journalctl -u wow-showcase-search -n 5
 ```bash
 psql "$SHOWCASE_DSN" -f deploy/migrations/2026-12-24_channel_passport.sql
 psql "$SHOWCASE_DSN" -f deploy/migrations/2026-12-25_channel_near.sql      # связи каналов и похожие
+psql "$SHOWCASE_DSN" -f deploy/migrations/2026-12-25_channel_topic.sql     # темы каналов, их читает сборщик дампа
 useradd --system --create-home --shell /bin/sh fomobase_passport
 sudo -u postgres psql -d showcase -c 'CREATE ROLE fomobase_passport LOGIN' \
   -c 'GRANT SELECT, INSERT, UPDATE, DELETE ON public.channel_passport TO fomobase_passport'

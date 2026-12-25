@@ -194,3 +194,28 @@ def test_bad_near_snapshot_changes_nothing(base, bad):
     with pytest.raises(loader.BadSnapshot):
         load(base, packed3([bad]))
     assert select(base, "SELECT channel_id FROM public.channel_near") == [(7,)]
+
+
+# ── формат 4: темы каналов ───────────────────────────────────────────────────
+
+def packed4(topics, **head):
+    return packed(COOK2, *topics, head={"format": 4, "count": 1, "companies": 0, "near": 0, "topics": len(topics), **head})
+
+
+def test_topics_snapshot_fills_the_table_and_older_formats_keep_it(base):
+    assert load(base, packed4([[1, ["еда-и-кафе", "18"]], [2, ["спорт"]]]))["topics"] == 2
+    load(base, packed3([]))
+    load(base, packed4([]))
+    assert select(base, "SELECT * FROM public.channel_topic ORDER BY 1") == [(1, ["еда-и-кафе", "18"]), (2, ["спорт"])]
+    load(base, packed4([[1, ["спорт"]], [5, ["игры"]]]))
+    assert select(base, "SELECT * FROM public.channel_topic ORDER BY 1") == [(1, ["спорт"]), (5, ["игры"])]
+
+
+@pytest.mark.parametrize("bad", [
+    [1, []], [1, "спорт"], [1, ["a,b"]], [1, ['a"b']], [1, ["спорт", "спорт"]], [0, ["спорт"]], [1], [1, [5]],
+    [1, list("абвгде")]])
+def test_bad_topics_snapshot_changes_nothing(base, bad):
+    load(base, packed4([[7, ["спорт"]]]))
+    with pytest.raises(loader.BadSnapshot):
+        load(base, packed4([bad]))
+    assert select(base, "SELECT channel_id FROM public.channel_topic") == [(7,)]
