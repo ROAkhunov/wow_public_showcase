@@ -1165,6 +1165,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         groups = card.tile_groups(row, build.show_er)
         for a in row["advertisers"]:
             a["returned"] = card.returned(a)
+        near = app.state.db.near(row["id"])
+        close = app.state.db.channels_by_ids(near["alike"])[:SIMILAR_LIMIT]
         response = render(request, "channel.html", c=row, family=row["family"],
                           back=rep.safe_back(request.query_params.get("back")),
                           chart=chart if chart and not chart.flat else None,
@@ -1177,7 +1179,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                           conclusion=card.conclusion(row),
                           returns=card.returns_line(row, author),
                           built_at=row["built_at"],
-                          similar=app.state.db.similar(row, limit=SIMILAR_LIMIT),
+                          similar=close or app.state.db.similar(row, limit=SIMILAR_LIMIT),
+                          elsewhere=app.state.db.channels_by_ids(near["links"]),
                           page_title=fmt.channel_title(name, row["username"],
                                                        PLATFORM_NAMES[platform]),
                           ld=jsonld.breadcrumbs(settings.site_origin, [

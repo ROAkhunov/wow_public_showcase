@@ -330,6 +330,25 @@ class Showcase:
             finally:
                 cur.execute("ROLLBACK")
 
+    def near(self, channel_id: int) -> dict:
+        """Этот же канал в других соцсетях и похожие по смыслу: `{links, alike}`, списки id.
+
+        Считает их wow-mcp, а не дамп, поэтому правила те же, что у паспорта:
+        таблицы нет или она заперта — списки пустые, страница не ждёт.
+        """
+        with self._raw_cursor() as cur:
+            cur.execute("BEGIN READ ONLY; SET LOCAL lock_timeout = '200ms'; "
+                        "SET LOCAL statement_timeout = '500ms'")
+            try:
+                cur.execute("SELECT links, alike FROM public.channel_near WHERE channel_id = %s", (channel_id,))
+                return cur.fetchone() or dict(links=[], alike=[])
+            except (psycopg2.errors.UndefinedTable, psycopg2.errors.InsufficientPrivilege,
+                    psycopg2.errors.LockNotAvailable, psycopg2.errors.QueryCanceled) as exc:
+                log.warning("связи канала %s не прочитаны: %s", channel_id, type(exc).__name__)
+                return dict(links=[], alike=[])
+            finally:
+                cur.execute("ROLLBACK")
+
     # ── новый фронт ──────────────────────────────────────────────────────
     def passports(self, ids: list[int]) -> dict[int, dict]:
         """Паспорта каналов со всеми полями, какие есть в таблице."""

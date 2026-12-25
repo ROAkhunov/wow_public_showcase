@@ -11,6 +11,7 @@ from datetime import timedelta
 from pathlib import Path
 from urllib.parse import quote
 
+import psycopg2
 import pytest
 
 from app.v2 import view
@@ -350,3 +351,24 @@ def test_profile_link_is_not_published_in_either_view(layer, make_client, tmp_pa
             assert "+ ещё" not in text and "у автора" not in text and "несколько площадок" not in text
     from app.settings import Settings
     assert Settings(dsn="x").author_links is False
+
+
+def test_own_links_and_similar_by_meaning_in_both_views(layer, make_client, tmp_path, dsn):
+    """Порядок похожих присылает расчёт; канала, которого в дампе уже нет, на странице нет."""
+    for i, pf, name in ((1, "tg", "main_one"), (2, "vk", "same_in_vk"), (3, "tg", "close_a"), (4, "tg", "close_b"),
+                        (5, "tg", "by_size")):
+        layer.channel(i, pf, name, subscribers=45_000 + i)
+    layer.go_live()
+    path = tmp_path / "n.sqlite"
+    assert builder.run(dsn, path, alert=pytest.fail)
+    with psycopg2.connect(dsn) as conn, conn.cursor() as cur:
+        cur.execute("INSERT INTO public.channel_near VALUES (1, '{2,99}', '{4,99,3}')")
+    conn.close()
+    web = make_client(front_file=str(path), author_links=False)
+    for headers in ({}, NEW):
+        text = web.get("/tg/main_one", headers=headers).text
+        head, tail = text.split("Похожие каналы", 1)
+        assert "Тот же автор в других соцсетях" in head and "/vk/same_in_vk" in head
+        assert tail.index("/tg/close_b") < tail.index("/tg/close_a") and "/tg/by_size" not in tail
+        other = web.get("/tg/close_a", headers=headers).text      # расчёта нет: соседи по размеру
+        assert "Тот же автор в других" not in other and "Похожие каналы" in other

@@ -2,12 +2,13 @@
 """Приём паспортов каналов в `public.channel_passport`.
 
 Источник раз в сутки присылает на stdin полный снимок: gzip, внутри JSON по
-строкам. Первая строка — `{"format": 2, "count": N, "companies": M}`, дальше N массивов
+строкам. Первая строка — `{"format": 3, "count": N, "companies": M, "near": K}`, дальше N массивов
 `[id канала, о чём, кто читает | null, география | null, "ГГГГ-ММ-ДД",
 что уже рекламировали | null, что не подойдёт | null]` и M массивов
-`[ИНН организации, род занятий]` для `public.company_kind`. Прежний формат 1
-(без двух последних полей и без компаний) принимается тоже: новые поля и род
-занятий он не трогает.
+`[ИНН организации, род занятий]` для `public.company_kind` и K массивов
+`[id канала, [он же в других соцсетях], [похожие]]` для `public.channel_near`.
+Прежние форматы принимаются тоже: 2 — без K, 1 — ещё и без двух последних полей
+и компаний. Чего в снимке нет, то остаётся как было.
 
 Всё или ничего, одной транзакцией: оборванный поток, негодная строка или
 снимок меньше 90 % нынешнего — таблица остаётся прежней, код выхода 1, причина
@@ -30,7 +31,8 @@ from datetime import date
 
 import psycopg2
 
-FORMATS = (1, 2)
+FORMATS = (1, 2, 3)
+MAX_NEAR = 20
 #: снимок меньше этой доли нынешней таблицы — обрыв у источника, а не правда.
 FLOOR = 0.9
 MAX_ROWS = 1_000_000
@@ -63,8 +65,17 @@ def _json(line: str, number: int):
         raise BadSnapshot(f"строка {number}: не JSON") from None
 
 
+def _ids(value, own: int) -> str:
+    """Список id каналов → массив Postgres."""
+    if (not isinstance(value, list) or len(value) > MAX_NEAR or len(set(map(str, value))) != len(value)
+            or any(type(i) is not int or not 0 < i < 2**63 or i == own for i in value)):
+        raise BadSnapshot("негодный список каналов")
+    return "{" + ",".join(map(str, value)) + "}"
+
+
 def rows(stream, head_out: dict | None = None):
-    """Проверенные строки снимка: `("p", …)` — паспорт, `("k", …)` — род занятий.
+    """Проверенные строки снимка: `("p", …)` — паспорт, `("k", …)` — род занятий,
+    `("n", …)` — связи и похожие.
 
     Недочитан или лишнее — BadSnapshot."""
     text = io.TextIOWrapper(gzip.GzipFile(fileobj=stream), encoding="utf-8")
@@ -75,19 +86,28 @@ def rows(stream, head_out: dict | None = None):
         count = head.get("count")
         if type(count) is not int or not 0 < count <= MAX_ROWS:
             raise BadSnapshot("негодное число строк")
-        wide = head["format"] == 2
+        wide = head["format"] >= 2
         companies = head.get("companies", 0) if wide else 0
         if type(companies) is not int or not 0 <= companies <= MAX_ROWS:
             raise BadSnapshot("негодное число компаний")
+        near = head.get("near", 0) if head["format"] == 3 else 0
+        if type(near) is not int or not 0 <= near <= MAX_ROWS:
+            raise BadSnapshot("негодное число связей")
         if head_out is not None:
             head_out.update(wide=wide, companies=companies)
-        got, total = 0, count + companies
+        got, total = 0, count + companies + near
         while line := text.readline(MAX_LINE):
             got += 1
             if got > total:
                 raise BadSnapshot("строк больше обещанного")
             row = _json(line, got + 1)
             try:
+                if got > count + companies:
+                    cid, links, alike = row
+                    if type(cid) is not int or not 0 < cid < 2**63:
+                        raise BadSnapshot("негодный id")
+                    yield "n", (cid, _ids(links, cid), _ids(alike, cid))
+                    continue
                 if got > count:
                     inn, kind = row
                     if not isinstance(inn, str) or not re.fullmatch(r"[0-9]{10}", inn):
@@ -119,10 +139,12 @@ def load(conn, stream) -> dict:
     with conn, conn.cursor() as cur:
         cur.execute("SET LOCAL lock_timeout = '10s'")
         head: dict = {}
-        parts: dict[str, list[str]] = {"p": [], "k": []}
-        totals = {"p": 0, "k": 0}
-        tables = {"p": "incoming", "k": "incoming_kind"}
+        parts: dict[str, list[str]] = {"p": [], "k": [], "n": []}
+        totals = {"p": 0, "k": 0, "n": 0}
+        tables = {"p": "incoming", "k": "incoming_kind", "n": "incoming_near"}
         cur.execute("CREATE TEMP TABLE incoming_kind (inn TEXT PRIMARY KEY, kind TEXT) ON COMMIT DROP")
+        cur.execute("CREATE TEMP TABLE incoming_near (channel_id BIGINT PRIMARY KEY, links BIGINT[], "
+                    "alike BIGINT[]) ON COMMIT DROP")
 
         def flush(key):
             if parts[key]:
@@ -140,6 +162,7 @@ def load(conn, stream) -> dict:
                 flush(key)
         flush("p")
         flush("k")
+        flush("n")
         cur.execute("SELECT count(*) FROM public.channel_passport")
         before = cur.fetchone()[0]
         if totals["p"] < before * FLOOR:
@@ -169,6 +192,19 @@ def load(conn, stream) -> dict:
             cur.execute("DELETE FROM public.company_kind k WHERE NOT EXISTS "
                         "(SELECT 1 FROM incoming_kind i WHERE i.inn = k.inn)")
             out["companies"] = totals["k"]
+        if totals["n"]:
+            cur.execute("SELECT count(*) FROM public.channel_near")
+            if totals["n"] < cur.fetchone()[0] * FLOOR:
+                raise BadSnapshot("связей и похожих заметно меньше, чем в таблице")
+            cur.execute("""
+                INSERT INTO public.channel_near AS n (channel_id, links, alike)
+                SELECT channel_id, links, alike FROM incoming_near
+                ON CONFLICT (channel_id) DO UPDATE SET links = EXCLUDED.links, alike = EXCLUDED.alike
+                WHERE (n.links, n.alike) IS DISTINCT FROM (EXCLUDED.links, EXCLUDED.alike)
+            """)
+            cur.execute("DELETE FROM public.channel_near n WHERE NOT EXISTS "
+                        "(SELECT 1 FROM incoming_near i WHERE i.channel_id = n.channel_id)")
+            out["near"] = totals["n"]
         return out
 
 

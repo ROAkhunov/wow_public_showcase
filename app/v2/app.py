@@ -654,7 +654,11 @@ def create_front(old: FastAPI, settings: Settings) -> FastAPI:
         ads = [dict(p, owner=owners.get(p["platform_post_id"]), text=clip_lines(p["text"], 600))
                for p in samples["ads"]]
         place = next((p for p in full["places"] or [] if theme and p["category_slug"] == theme["slug"]), None)
-        similar = [r for r in store.by_ids([r["id"] for r in db.similar(full, limit=7)]) if not r["adult"]][:6]
+        near = db.near(cid)
+        elsewhere = store.by_ids(near["links"])
+        similar = [r for r in store.by_ids(near["alike"]) if not r["adult"]][:6]
+        if not similar:         # ещё без эмбеддинга: соседи по теме и размеру
+            similar = [r for r in store.by_ids([r["id"] for r in db.similar(full, limit=7)]) if not r["adult"]][:6]
         text = passport.get("about") or clip(strip_ad_contacts(full["description"] or ""), 220)
         return dict(
             c=c, full=full, theme=theme, usual=whole, name=c["name"], initials=view.initials(c["name"]),
@@ -667,7 +671,7 @@ def create_front(old: FastAPI, settings: Settings) -> FastAPI:
             facts=[f for f in card.conclusion(dict(full, facts=[
                 x for x in full["facts"] or [] if x["kind"] == "views"]))],
             returns=card.returns_line(full, False), ads=ads, plain=samples["plain"],
-            similar=similar, last_post=view.day(full["last_post_at"]),
+            similar=similar, elsewhere=elsewhere, last_post=view.day(full["last_post_at"]),
             platform_name=PLATFORM_NAMES[platform], in_platform=view.IN_PLATFORM[platform], clip=clip)
 
     return front

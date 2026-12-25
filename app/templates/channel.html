@@ -58,6 +58,16 @@
 </nav>
 {% endif %}
 
+{% if elsewhere %}
+{# Свои связи по открытым данным (25.12.2026), не профиль WOWBLOGGER. #}
+<nav class="card-tabs" aria-label="Тот же автор в других соцсетях">
+  <span class="dim">Тот же автор в других соцсетях:</span>
+  {% for s in elsewhere %}
+  <a class="card-tab" href="/{{ s.platform }}/{{ s.username_lower }}"><span class="plat plat--{{ s.platform }}">{{ platform_codes[s.platform] }}</span>{{ (s.display_name or s.username) | clip(28) }} <span class="n">{{ tx.short(s.subscribers) if s.subscribers is not none else '' }}</span></a>
+  {% endfor %}
+</nav>
+{% endif %}
+
 <section class="card{% if groups_below %} card--groups-below{% endif %}" id="ch-{{ c.id }}">
   <div class="card-photo">
     {% if c.avatar_file %}

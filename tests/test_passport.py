@@ -170,3 +170,27 @@ def test_bad_wide_snapshot_changes_nothing(base, blob):
         load(base, blob)
     assert select(base, "SELECT count(*) FROM public.company_kind") == [(1,)]
     assert select(base, "SELECT avoid FROM public.channel_passport") == [(COOK2[6],)]
+
+
+# ── формат 3: этот же канал в других соцсетях и похожие ──────────────────────
+
+def packed3(near, **head):
+    return packed(COOK2, *near, head={"format": 3, "count": 1, "companies": 0, "near": len(near), **head})
+
+
+def test_near_snapshot_fills_the_table_and_older_formats_keep_it(base):
+    assert load(base, packed3([[1, [2], [3, 4]], [2, [1], []]]))["near"] == 2
+    load(base, packed2([COOK2]))
+    load(base, packed3([]))
+    assert select(base, "SELECT * FROM public.channel_near ORDER BY 1") == [(1, [2], [3, 4]), (2, [1], [])]
+    load(base, packed3([[1, [], [4]], [5, [], [1]]]))
+    assert select(base, "SELECT * FROM public.channel_near ORDER BY 1") == [(1, [], [4]), (5, [], [1])]
+
+
+@pytest.mark.parametrize("bad", [
+    [1, [1], []], [1, [2, 2], []], [1, ["2"], []], [1, [2]], [0, [], []], [1, [True], []], [1, [], list(range(2, 40))]])
+def test_bad_near_snapshot_changes_nothing(base, bad):
+    load(base, packed3([[7, [8], []]]))
+    with pytest.raises(loader.BadSnapshot):
+        load(base, packed3([bad]))
+    assert select(base, "SELECT channel_id FROM public.channel_near") == [(7,)]
