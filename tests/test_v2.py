@@ -194,7 +194,7 @@ def test_address_has_one_form(web):
 
 def test_empty_result_offers_ways_out(web):
     text = get(web, "/?subs_min=25000&adv_min=1").text
-    assert "По этим условиям каналов нет" in text and 'data-empty="subs_min,adv_min"' in text
+    assert "По этим условиям каналов нет" in text and 'data-empty="adv,subs"' in text
     assert 'href="/?adv_min=1"' in text and 'href="/?subs_min=25000"' in text
 
 
@@ -308,3 +308,20 @@ def test_old_view_link_never_leaves_the_site(web):
 def test_report_link_keeps_the_channel(web):
     link = html.unescape(re.search(r'href="(/report\?platform=[^"]+)"', get(web, "/tg/chan_5").text)[1])
     assert "chan_5" in get(web, link).text
+
+
+def test_empty_page_names_fields_like_the_filter_event(web):
+    text = web.get("/tg?subs_min=900000000&rate_min=7,5&sort=subs", headers=NEW, follow_redirects=True).text
+    assert 'data-empty="rate,subs"' in text and 'value="7,5"' in text
+
+
+def test_unknown_company_kind_is_silent(web):
+    text = get(web, f"/advertisers/{SECOND}").text
+    assert "ИНН " + SECOND in text and "Род занятий" not in text
+
+
+def test_new_view_has_its_own_icon(web):
+    icons = re.findall(r'<link rel="[^"]*icon" href="([^"]+)"', get(web, "/").text)
+    assert len(icons) == 3 and all(u.startswith("/assets/v2/") for u in icons)
+    assert all(get(web, u).status_code == 200 for u in icons)
+    assert "/assets/favicon.svg" in web.get("/").text

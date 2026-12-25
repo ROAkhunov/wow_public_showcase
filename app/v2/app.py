@@ -249,7 +249,9 @@ def create_front(old: FastAPI, settings: Settings) -> FastAPI:
             heading=view.heading(found.total, platform=q.platform, city=place, topic=theme),
             sort_link=lambda key: link(q.sorted_by(key)), default_link=link(q.but(sort=None, ascending=False)),
             page_link=lambda n: link(q.but(page=n)), fewer=fewer(q) if not found.total else [],
-            empty_params=",".join(k for k, _ in q.pairs()), **context)
+            empty_params=",".join(sorted({
+                k.removesuffix("_min").removesuffix("_max") for k, _ in q.pairs()
+                if k not in ("platform", "sort", "dir")})), **context)
 
     def summary(kind: str, slug: str, platform: str | None) -> dict | None:
         """Четыре показателя темы, города или площадки."""

@@ -1,7 +1,7 @@
 {% extends "v2/base.html" %}{% import "v2/_macros.html" as m with context %}
 {% block title %}{{ company.name }}: реклама в каналах — Fomobase{% endblock %}
 {% block body %}
-<header class="ph"><div><p class="path"><a href="/advertisers">Рекламодатели</a></p><h1>{{ company.name }}</h1><p>{{ company.kind or 'Род занятий не определили' }}{% if company.kind %}, определила нейросеть по текстам рекламы{% endif %}. ИНН {{ company.inn }}{% if company.ogrn %}, ОГРН {{ company.ogrn }}{% endif %}</p></div></header>
+<header class="ph"><div><p class="path"><a href="/advertisers">Рекламодатели</a></p><h1>{{ company.name }}</h1><p>{% if company.kind %}{{ company.kind }}, определила нейросеть по текстам рекламы. {% endif %}ИНН {{ company.inn }}{% if company.ogrn %}, ОГРН {{ company.ogrn }}{% endif %}</p></div></header>
 <section class="sec" style="border-top:0"><div class="nums"><div><b class="n">{{ company.channels | num }}</b><span>{{ plural(company.channels, 'канал', 'канала', 'каналов') }}, где нашли рекламу</span></div><div><b class="n">{{ company.placements | num }}</b><span>{{ plural(company.placements, 'размещение нашли', 'размещения нашли', 'размещений нашли') }}</span></div><div><b class="n">{{ v2.day(company.last_at) }}</b><span>последнее найденное</span></div></div></section>
 <section class="sec"><h2>Где размещалась</h2>{% if company.channels > rows | length %}<p class="second">Показаны {{ rows | length }} последних</p>{% endif %}
 <div class="tw"><table class="d wide" style="min-width:840px"><thead><tr><th style="width:34%">Канал</th><th>Тема</th><th class="r">Просмотров у поста</th><th class="r">У рекламы компании</th><th class="r">Последнее</th><th style="width:120px"></th></tr></thead><tbody>

@@ -55,7 +55,7 @@
 {% endmacro %}
 
 {% macro range(cond, key, unit='') %}{% set r = v2_ranges[key] %}
-<fieldset><legend>{{ r[2] }}</legend><div class="pair"><input class="in" name="{{ key }}_min" inputmode="decimal" placeholder="от" aria-label="{{ r[2] }}, от" value="{{ cond.q.ranges.get(key ~ '_min', '') }}"><input class="in" name="{{ key }}_max" inputmode="decimal" placeholder="до" aria-label="{{ r[2] }}, до" value="{{ cond.q.ranges.get(key ~ '_max', '') }}"></div></fieldset>
+<fieldset><legend>{{ r[2] }}</legend><div class="pair"><input class="in" name="{{ key }}_min" inputmode="decimal" placeholder="от" aria-label="{{ r[2] }}, от" value="{{ cond.q.ranges.get(key ~ '_min', '') | string | replace('.', ',') }}"><input class="in" name="{{ key }}_max" inputmode="decimal" placeholder="до" aria-label="{{ r[2] }}, до" value="{{ cond.q.ranges.get(key ~ '_max', '') | string | replace('.', ',') }}"></div></fieldset>
 {% endmacro %}
 
 {% macro conditions(cond) %}{% set q = cond.q %}

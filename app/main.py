@@ -55,7 +55,8 @@ CLOSED = "noindex, nofollow"
 #: лишние индексируемые страницы на публичном домене.
 PUBLIC_ASSETS = ("index.css", "tokens.css", "components.css", "fonts/fonts.css",
                  "favicon.svg", "favicon.ico", "apple-touch-icon.png", "og-cover.png",
-                 "v2/v2.css", "v2/v2.js", "v2/analytics.js", "v2/mark.svg")
+                 "v2/v2.css", "v2/v2.js", "v2/analytics.js", "v2/mark.svg",
+                 "v2/favicon.ico", "v2/apple-touch-icon.png")
 
 
 #: сколько тематик стоит в колонке фильтров без раскрытия «Показать все»
