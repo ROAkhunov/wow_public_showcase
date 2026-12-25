@@ -20,6 +20,7 @@
 from __future__ import annotations
 
 import argparse
+import fcntl
 import logging
 import os
 import re
@@ -402,7 +403,20 @@ def build(conn, schema: str, built_at, path: Path, collector: str | None = None)
 
 
 def run(dsn: str, path: Path, *, collector: str | None = None, force: bool = False, alert=notify) -> bool:
-    """Один запуск. True — делать было нечего или файл подменён."""
+    """Один запуск. True — делать было нечего или файл подменён.
+
+    Таймер ходит каждые пять минут и мог бы удалить временный файл ручной сборки, поэтому вторая сборка уступает первой."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path.with_name(path.name + ".lock"), "w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            log.info("Новый фронт: другая сборка уже идёт")
+            return not force
+        return _run(dsn, path, collector, force, alert)
+
+
+def _run(dsn: str, path: Path, collector: str | None, force: bool, alert) -> bool:
     started = time.monotonic()
     temp = path.with_name(path.name + ".tmp")
     try:
@@ -422,7 +436,6 @@ def run(dsn: str, path: Path, *, collector: str | None = None, force: bool = Fal
         schema, built_at, expected = live
         if not force and built_for(path) == schema:
             return True
-        path.parent.mkdir(parents=True, exist_ok=True)
         count = build(conn, schema, built_at, temp, collector)
         if not count or count < (expected or 0) * FLOOR:
             alert(f"Новый фронт витрины: в файл попало {count} каналов из {expected}, работает прежний")

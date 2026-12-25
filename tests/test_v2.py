@@ -950,3 +950,17 @@ def test_wrong_wowblogger_card_has_no_order_button(layer, make_client, tmp_path,
     client = make_client(front_file=str(file))
     assert 'class="cta"' in get(client, "/tg/right").text and 'class="cta"' not in get(client, "/tg/wrong").text
     assert get(client, "/tg").text.count('class="ord"') == 1
+
+
+def test_second_build_does_not_touch_the_running_one(layer, tmp_path, dsn):
+    import fcntl
+    layer.channel(1, "tg", "one", subscribers=5000)
+    layer.go_live()
+    file, temp = tmp_path / "front.sqlite", tmp_path / "front.sqlite.tmp"
+    temp.write_text("чужая сборка", "utf-8")
+    with open(tmp_path / "front.sqlite.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        assert builder.run(dsn, file, alert=pytest.fail)
+        assert not builder.run(dsn, file, force=True, alert=pytest.fail)
+        assert temp.exists() and not file.exists()
+    assert builder.run(dsn, file, alert=pytest.fail) and file.exists() and not temp.exists()
