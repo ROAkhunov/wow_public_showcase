@@ -1,0 +1,3 @@
+{% extends "v2/base.html" %}
+{% block title %}{{ 'Спасибо' if ok else 'Не получилось отправить' }} — Fomobase{% endblock %}
+{% block body %}<section class="pn empty"><h1>{{ 'Спасибо, сообщение у нас' if ok else 'Не получилось отправить' }}</h1><p>{{ 'Прочитаем. Ответим, если вы оставили контакт.' if ok else 'Проверьте, что форма заполнена, и попробуйте ещё раз.' }}</p><a class="bt" href="{{ back }}">Вернуться</a></section>{% endblock %}

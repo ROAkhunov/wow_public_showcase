@@ -18,7 +18,7 @@ from app.settings import PLATFORMS
 from app.v2.query import SORT_COLUMNS, Query
 
 #: версия устройства файла. Поменялись таблицы — поднять, сборщик пересоберёт.
-FORMAT = 2
+FORMAT = 4
 
 TABLES = """
 CREATE TABLE meta (schema_name TEXT NOT NULL, built_at TEXT NOT NULL, channels INTEGER NOT NULL,
@@ -42,7 +42,12 @@ CREATE TABLE norm (
     kind TEXT NOT NULL, slug TEXT NOT NULL, platform TEXT NOT NULL, channels INTEGER NOT NULL,
     views REAL, views_ad REAL, rate REAL, g28 REAL, growing REAL, with_ads REAL,
     companies INTEGER NOT NULL, ip_count INTEGER, ip_channels INTEGER,
+    big INTEGER NOT NULL, mid INTEGER NOT NULL, small INTEGER NOT NULL,
+    audience INTEGER NOT NULL,
     PRIMARY KEY (kind, slug, platform)) WITHOUT ROWID;
+-- Близкие темы: у каких тем больше всего общих каналов с этой, с поправкой на размер.
+CREATE TABLE topic_near (slug TEXT NOT NULL, pos INTEGER NOT NULL, other TEXT NOT NULL,
+                         PRIMARY KEY (slug, pos)) WITHOUT ROWID;
 CREATE TABLE company (inn TEXT PRIMARY KEY, ogrn TEXT, name TEXT NOT NULL, name_norm TEXT NOT NULL,
                       kind TEXT, channels INTEGER NOT NULL, placements INTEGER NOT NULL,
                       last_at TEXT) WITHOUT ROWID;
@@ -157,6 +162,16 @@ class Store:
 
     def topic(self, slug: str) -> dict | None:
         return self._one("SELECT slug, name FROM topic WHERE slug = ?", (slug,))
+
+    def near_topics(self, slug: str) -> list[dict]:
+        return self._all("SELECT t.slug, t.name, n.channels FROM topic_near x JOIN topic t ON t.slug = x.other "
+                         "JOIN norm n ON n.kind = 'topic' AND n.slug = t.slug AND n.platform = '' "
+                         "WHERE x.slug = ? ORDER BY x.pos", (slug,))
+
+    def largest(self, q: Query, limit: int = 3) -> list[dict]:
+        where, args = self._where(q)
+        return self._full(f"SELECT ch.id FROM ch WHERE {where} AND ch.adult = 0 AND ch.subs IS NOT NULL "
+                          "ORDER BY ch.subs DESC LIMIT ?", [*args, limit])
 
     def cities(self) -> list[dict]:
         return self._all("SELECT c.slug, c.name, c.name_gen, n.channels FROM city c JOIN norm n "
@@ -313,6 +328,10 @@ class Store:
 
     def company(self, inn: str) -> dict | None:
         return self._one("SELECT * FROM company WHERE inn = ?", (inn,))
+
+    def company_pages(self, floor: int) -> list[str]:
+        """Компании для карты сайта: реклама нашлась не меньше чем в `floor` каналах."""
+        return [r["inn"] for r in self._all("SELECT inn FROM company WHERE channels >= ? ORDER BY inn", (floor,))]
 
     def company_channels(self, inn: str, limit: int = 100, offset: int = 0) -> list[dict]:
         return self._all("SELECT ch.*, NULL AS about, NULL AS readers, p.placements, p.visits, p.last_at, p.views AS company_views, "

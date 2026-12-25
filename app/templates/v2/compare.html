@@ -1,12 +1,11 @@
 {% extends "v2/base.html" %}{% import "v2/_macros.html" as m with context %}
 {% block title %}Сравнение каналов — Fomobase{% endblock %}
-{% block canonical %}/compare{% endblock %}
 {% macro line(name, note='') %}<th scope="row" class="top">{{ name }}{% if note %}<div class="note">{{ note }}</div>{% endif %}</th>{% endmacro %}
 {% block body %}
 <header class="ph"><div><h1>Сравнение каналов</h1><p>От двух до пяти каналов рядом. Выбор хранится в этом браузере.</p></div></header>
-<div data-compare="{{ items | map(attribute='id') | join(',') }}">
-{% if items %}<div class="cmp" style="--n:{{ items | length + (1 if items | length < limit else 0) }}"><table class="d"><thead><tr><th style="width:170px"><span class="vh">Показатель</span></th>
-{% for r in items %}<th scope="col"><div class="hdr">{{ m.ava(r, 's40', settings.avatar_base) }}<button class="lk" type="button" data-remove="{{ r.id }}">Убрать</button></div><a href="{{ r.url }}"><b>{{ r.name }}</b></a><div class="note">{{ m.pf(r.platform) }} {{ r.code }}</div></th>{% endfor %}
+<div class="draw" data-compare="{{ items | map(attribute='id') | join(',') }}">
+{% if items %}<div class="pn"><div class="cmp" style="--n:{{ items | length + (1 if items | length < limit else 0) }}"><table class="d"><thead><tr><th style="width:170px"><span class="vh">Показатель</span></th>
+{% for r in items %}<th scope="col"><div class="hdr">{{ m.ava(r, '', settings.avatar_base) }}<button class="lk" type="button" data-remove="{{ r.id }}">Убрать</button></div><a href="{{ r.url }}"><b>{{ r.name }}</b></a><div class="note">{{ m.pf(r.platform) }} {{ r.code }}</div></th>{% endfor %}
 {% if items | length < limit %}<th style="width:150px"><a class="add" href="/">Добавить канал</a></th>{% endif %}</tr></thead><tbody>
 {% set gap = '<td></td>' | safe if items | length < limit else '' %}
 <tr>{{ line('Просмотров у поста', 'обычно за 30 дней') }}{% for r in items %}<td class="n">{{ r.views_shown if r.views is not none else 'нет данных' }}</td>{% endfor %}{{ gap }}</tr>
@@ -22,6 +21,7 @@
 {% if items | selectattr('avoid') | list %}<tr>{{ line('Что не подойдёт') }}{% for r in items %}<td class="top second">{{ r.avoid or 'нет данных' }}</td>{% endfor %}{{ gap }}</tr>{% endif %}
 {% if items | selectattr('readers') | list %}<tr>{{ line('Кто читает', 'по оценке нейросети') }}{% for r in items %}<td class="top second">{{ r.readers or 'не описано' }}</td>{% endfor %}{{ gap }}</tr>{% endif %}
 <tr>{{ line('Заказ') }}{% for r in items %}<td>{{ m.order(r, 'compare') }}</td>{% endfor %}{{ gap }}</tr>
-</tbody></table></div><p class="note" style="padding:0 16px 20px;max-width:820px">Жёлтым отмечено лучшее значение в строке. Просмотры не отмечаем: площадки считают их по-разному. Число рекламодателей тоже: много не значит хорошо.</p>
-{% else %}<section class="empty"><h2>Каналы для сравнения не выбраны</h2><p>Отметьте в подборе от двух до пяти каналов и нажмите «Сравнить».</p><a class="bt bk" href="/">Подбор каналов</a></section>{% endif %}</div>
+</tbody></table></div><p class="note" style="padding:0 16px 20px;max-width:820px">Зелёным отмечено лучшее значение в строке. Просмотры не отмечаем: площадки считают их по-разному. Число рекламодателей тоже: много не значит хорошо.</p></div>
+{% else %}<section class="pn empty"><h2>Каналы для сравнения не выбраны</h2><p>Отметьте в подборе от двух до пяти каналов и нажмите «Сравнить».</p><a class="bt bk" href="/">Подбор каналов</a></section>{% endif %}</div>
 {% endblock %}
+{% block tips %}{{ m.tiplist(('own',)) }}{% endblock %}

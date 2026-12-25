@@ -6,6 +6,8 @@
   var COUNTER = 112192205;
   function goal(name, params) {
     try { window.ym(COUNTER, 'reachGoal', name, params || {}); } catch (e) {}
+    // В GA4 идёт одно событие: переход к заказу.
+    if (name === 'order_click') { try { window.gtag('event', name, params || {}); } catch (e) {} }
   }
   function params(el) {
     try { return JSON.parse(el.getAttribute('data-p') || '{}'); } catch (e) { return {}; }

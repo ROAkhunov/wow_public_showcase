@@ -266,6 +266,8 @@ def _reset(dsn: str) -> None:
                          "2026-12-24_channel_passport.sql").read_text(encoding="utf-8"))
             cur.execute((ROOT / "deploy" / "migrations" / "2026-12-25_front_v2.sql").read_text(encoding="utf-8"))
             cur.execute((ROOT / "deploy" / "migrations" / "2026-12-25_channel_topic.sql").read_text(encoding="utf-8"))
+            cur.execute((ROOT / "deploy" / "migrations" / "2026-12-26_feedback.sql").read_text(encoding="utf-8"))
+            cur.execute("DELETE FROM public.feedback")
             cur.execute("DELETE FROM public.channel_topic")
             cur.execute((ROOT / "deploy" / "migrations" / "2026-12-25_channel_near.sql").read_text(encoding="utf-8"))
             cur.execute("DELETE FROM public.channel_near")

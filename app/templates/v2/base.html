@@ -1,6 +1,6 @@
 {# Обёртка нового фронта. Страница одинакова для всех: счётчики меню, выбор и
    список живут в браузере (v2.js), иначе её нельзя было бы держать в кэше. #}
-{%- set old_path = '/' if request.url.path.split('/')[1] in ('compare', 'list', 'rankings', 'topics', 'cities', 'advertisers', 'about', 'menu') else '/' ~ request.url.path.lstrip('/\\') -%}
+{%- set old_path = '/' if request.url.path.split('/')[1] in ('compare', 'list', 'rankings', 'topics', 'cities', 'advertisers', 'about', 'menu', 'feedback') else '/' ~ request.url.path.lstrip('/\\') -%}
 <!doctype html>
 <html lang="ru">
 <head>
@@ -8,9 +8,19 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{% block title %}Fomobase{% endblock %}</title>
 <meta name="description" content="{% block description %}Подбор каналов для рекламы: просмотры, подписчики и рекламодатели по открытым данным.{% endblock %}">
-<meta name="robots" content="noindex,nofollow">
-<link rel="canonical" href="{{ settings.site_origin }}{% block canonical %}{{ request.url.path }}{% endblock %}">
-<link rel="icon" href="/assets/v2/mark.svg" type="image/svg+xml">
+{% if robots is not defined or robots %}<meta name="robots" content="{{ (robots | default('noindex,nofollow')) | replace(' ', '') }}">{% endif %}
+{% set own_url = settings.site_origin ~ (canonical | default(request.url.path)) %}
+<link rel="canonical" href="{{ own_url }}">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Fomobase">
+<meta property="og:locale" content="ru_RU">
+<meta property="og:title" content="{{ self.title() }}">
+<meta property="og:description" content="{{ self.description() }}">
+<meta property="og:url" content="{{ own_url }}">
+<meta property="og:image" content="{{ settings.site_origin }}{{ image or '/assets/og-cover.png' }}">
+<meta name="twitter:card" content="{{ 'summary' if image else 'summary_large_image' }}">
+{% for data in ld or [] %}<script type="application/ld+json">{{ data | tojson }}</script>
+{% endfor %}<link rel="icon" href="/assets/v2/mark.svg" type="image/svg+xml">
 <link rel="alternate icon" href="/assets/v2/favicon.ico" sizes="16x16 32x32 48x48">
 <link rel="apple-touch-icon" href="/assets/v2/apple-touch-icon.png">
 <link rel="preload" href="/assets/fonts/onest-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
@@ -18,7 +28,7 @@
 <script data-script="v2-boot">document.documentElement.classList.add('js');try{if(localStorage.getItem('fb.dense')==='1')document.documentElement.classList.add('dense')}catch(e){}</script>
 </head>
 <body class="{% block body_class %}{% endblock %}">
-{% include "v2/_icons.html" %}
+{% include "v2/_icons.html" %}{% import "v2/_forms.html" as f with context %}
 {% macro item(url, name, key, count='') -%}
 <a href="{{ url }}"{% if nav == key %} aria-current="page"{% endif %}{% if count %} data-nav="{{ count }}"{% endif %}><span>{{ name }}</span>{% if count %}<span class="n dim" data-count="{{ count }}"></span>{% endif %}</a>
 {%- endmacro %}
@@ -26,7 +36,7 @@
 <div class="app">
 <div class="side"><div class="side-in">
 <a class="logo" href="/"><img src="/assets/v2/mark.svg" alt="" width="32" height="32">Fomobase</a>
-<form class="find" action="/search" role="search" data-find><input name="q" type="search" placeholder="Найти канал" aria-label="Найти канал" autocomplete="off" maxlength="100" value="{{ asked_text or '' }}"></form>
+<form class="find" action="/search" role="search" data-find><input class="in" name="q" type="search" placeholder="Название или слово" aria-label="Найти канал" autocomplete="off" maxlength="100" value="{{ asked_text or '' }}"></form>
 <nav class="nav" aria-label="Разделы">
 {{ item('/', 'Подбор каналов', 'catalog') }}
 {{ item('/compare', 'Сравнение', 'compare', 'compare') }}
@@ -37,12 +47,13 @@
 {{ item('/cities', 'Города', 'cities') }}
 {{ item('/advertisers', 'Рекламодатели', 'advertisers') }}
 </nav>
-<div class="side-foot"><a href="/about">Откуда цифры</a><a href="{{ old_path }}?ui=old" rel="nofollow" data-goal="ui_old">Вернуть прежний вид</a></div>
+<div class="side-foot"><a href="/about"{% if nav == 'about' %} aria-current="page"{% endif %}>Откуда цифры</a>{{ f.service() }}<a class="dim" href="{{ old_path }}?ui=old" rel="nofollow" data-goal="ui_old">Вернуть прежний вид</a></div>
 </div></div>
 <main>
 {% block body %}{% endblock %}
 {% set meta = v2_meta() %}
-<footer class="foot"><span>Данные собраны из открытых источников{% if meta %}, обновлены {{ v2.day(meta.built_at) }}{% endif %}</span><a class="u" href="/privacy">Политика обработки персональных данных</a><a class="u" href="{% block report_url %}/report{% endblock %}">Нашли неточность? Сообщите</a></footer>
+{% block tips %}{% endblock %}
+<footer class="foot"><span>Данные собраны из открытых источников{% if meta %}, обновлены {{ v2.day(meta.built_at) }}{% endif %}</span><a class="u" href="/podborki">Все подборки</a><a class="u" href="/privacy">Политика обработки персональных данных</a><a class="u" href="{% block report_url %}/report{% endblock %}">Нашли неточность? Сообщите</a></footer>
 </main>
 </div>
 {% block picks %}{% endblock %}

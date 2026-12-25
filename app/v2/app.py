@@ -1,7 +1,7 @@
 """Адреса нового фронта. Отдельное приложение: прежний код о нём почти не знает.
 
 Кому отвечать, решает `UiSwitch` ниже: nginx ставит заголовок `X-Fomobase-UI: 2`
-посетителям с cookie `fb_ui=2`. Нет заголовка — отвечает прежний сайт, и новые
+посетителям с cookie `fb_ui=2` (а когда новый вид станет основным, всем, кроме `fb_ui=1`). Нет заголовка — отвечает прежний сайт, и новые
 адреса (`/compare`, `/rankings`…) там 404. Форма, политика и служебные файлы
 остаются за прежним приложением, меняется только обёртка страниц.
 """
@@ -12,17 +12,21 @@ import logging
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
+from fastapi.concurrency import run_in_threadpool
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.datastructures import MutableHeaders, QueryParams
 
-from app import card
+from app import card, jsonld
 from app import search as srch
 from app import texts as tx
 from app.db import ShowcaseBusy, ShowcaseUnavailable
-from app.format import clip, clip_lines, num, strip_ad_contacts
+from app.format import channel_title, clip, clip_lines, num, strip_ad_contacts
 from app.query import SearchQuery
+from app.report import safe_back
 from app.settings import PLATFORM_CODES, PLATFORM_NAMES, PLATFORMS, Settings
+from app.sitemap import ADULT_CATEGORY, MIN_LANDING_CHANNELS
+from app.v2 import feedback as fbk
 from app.v2 import view
 from app.v2.query import RANGES, Query, parse, parse_ids, query_string
 from app.v2.store import FrontUnavailable, Store
@@ -39,8 +43,21 @@ PAGE_TTL, QUERY_TTL = 3600, 600
 MAX_COMPARE = 5
 MAX_LIST = 200
 COMPANIES_ON_PAGE = 50
+#: страница компании открыта поисковику, если реклама нашлась в стольких каналах.
+COMPANY_INDEX_FROM = 3
+#: хвосты рекламных ссылок. Условиями они не считаются, но и не срезаются: по ним
+#: Метрика узнаёт, откуда пришёл человек.
+TRACKING = ("utm_", "yclid", "ysclid", "gclid", "fbclid", "from", "ref")
+PAGES_MAP = "/sitemap-pages.xml"
+FOLLOW = "noindex, follow"
+CLOSED = "noindex, nofollow"
 #: на эти адреса отвечает прежнее приложение, страницы — в новой обёртке.
 SHARED = ("/assets/", "/report", "/privacy", "/robots.txt", "/sitemap", "/favicon.ico", "/apple-touch-icon.png")
+
+
+def own_params(request: Request) -> QueryParams:
+    """Параметры адреса без рекламных меток."""
+    return QueryParams([(k, v) for k, v in request.query_params.multi_items() if not k.startswith(TRACKING)])
 
 
 def assets_version() -> str:
@@ -59,8 +76,8 @@ class UiSwitch:
     разделён кэш, поэтому чужая страница из кэша прийти не может.
     """
 
-    def __init__(self, app, front: FastAPI):
-        self.app, self.front = app, front
+    def __init__(self, app, front: FastAPI, opened: bool = False):
+        self.app, self.front, self.opened = app, front, opened
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
@@ -68,23 +85,27 @@ class UiSwitch:
         params = QueryParams(scope["query_string"])
         if params.get("ui") in ("new", "old") and scope["method"] in ("GET", "HEAD"):
             return await self._turn(scope, params)(scope, receive, send)
-        ui = dict(scope["headers"]).get(HEADER)
-        if ui != b"2":
-            return await self.app(scope, receive, send)
         path = scope["path"]
-        if path.startswith(SHARED) or path.endswith(".txt"):
+        if path == PAGES_MAP and self.opened:
+            return await self.front(scope, receive, send)
+        new = dict(scope["headers"]).get(HEADER) == b"2"
+        shared = path.startswith(SHARED) or path.endswith(".txt")
+        # Поисковик знает один вид: пока новый на приёмке, закрыт он, потом закрыт прежний.
+        if new != self.opened and not (shared and self.opened):
+            send = self._closed(send)
+        if new and shared:
             scope["fb_ui"] = "2"
-            return await self.app(scope, receive, self._closed(send))
-        return await self.front(scope, receive, self._closed(send))
+        return await (self.front if new and not shared else self.app)(scope, receive, send)
 
-    @staticmethod
-    def _turn(scope, params) -> Response:
+    def _turn(self, scope, params) -> Response:
         rest = [(k, v) for k, v in params.multi_items() if k != "ui"]
         # Ведущие слэши схлопываются: `//evil.tld` браузер принял бы за чужой сайт.
         target = "/" + quote(scope["path"].lstrip("/\\"), safe="/@:+~!$&'()*,;=")
         response = RedirectResponse(target + (f"?{urlencode(rest)}" if rest else ""), status_code=302)
         if params["ui"] == "new":
             response.set_cookie(COOKIE, "2", max_age=YEAR, path="/", secure=True, httponly=True, samesite="lax")
+        elif self.opened:
+            response.set_cookie(COOKIE, "1", max_age=YEAR, path="/", secure=True, httponly=True, samesite="lax")
         else:
             response.delete_cookie(COOKIE, path="/", secure=True, httponly=True, samesite="lax")
         response.headers["Cache-Control"] = "no-store"
@@ -94,7 +115,6 @@ class UiSwitch:
 
     @staticmethod
     def _closed(send):
-        """Новый вид в индекс не идёт целиком: поисковик знает прежние страницы."""
         async def wrapped(message):
             if message["type"] == "http.response.start":
                 MutableHeaders(scope=message)["X-Robots-Tag"] = "noindex, nofollow"
@@ -115,22 +135,34 @@ def create_front(old: FastAPI, settings: Settings) -> FastAPI:
         except FrontUnavailable:
             return None
 
-    templates.env.globals.update(v2=view, v2_version=version, v2_meta=meta, v2_ranges=RANGES)
+    opened = settings.front_open and not settings.noindex
+    templates.env.globals.update(v2=view, v2_version=version, v2_meta=meta, v2_ranges=RANGES, v2_open=opened,
+                                 v2_wrong=fbk.WRONG, v2_why=fbk.WHY, v2_trap=fbk.HONEYPOT)
 
     # ── общее ────────────────────────────────────────────────────────────
-    def render(request: Request, template: str, status: int = 200, **context) -> HTMLResponse:
+    def render(request: Request, template: str, status: int = 200, *, robots: str | None = None,
+               **context) -> HTMLResponse:
+        """`robots` — что сказать поисковику, когда новый вид открыт; None — страница в индексе."""
+        robots = CLOSED if not opened else robots
+        context.setdefault("canonical", request.url.path)
+        context["robots"] = robots
         response = templates.TemplateResponse(request=request, name=f"v2/{template}",
                                               status_code=status, context=context)
         if status == 200:
             response.headers.update(marks())
+        if robots:
+            response.headers["X-Robots-Tag"] = robots
         response.headers["X-Accel-Expires"] = str(ttl(request) if status == 200 else 60 if status == 404 else 0)
         return response
 
     def ttl(request: Request) -> int:
-        return QUERY_TTL if set(request.query_params) - {"page"} else PAGE_TTL
+        return QUERY_TTL if set(own_params(request)) - {"page"} else PAGE_TTL
 
     def marks() -> dict:
         return {"ETag": f'W/"{store.meta().schema}-{store.version()}-{version}"'}
+
+    def built():
+        return view.as_date(store.meta().built_at)
 
     def known(request: Request) -> Response | None:
         """304, если страница у посетителя уже есть. Даты нет намеренно: после
@@ -141,11 +173,24 @@ def create_front(old: FastAPI, settings: Settings) -> FastAPI:
         return None
 
     def missing(request: Request, what: str = "Страница не найдена") -> HTMLResponse:
-        return render(request, "404.html", status=404, what=what)
+        return render(request, "404.html", status=404, what=what, robots=FOLLOW, big_topics=store.topics()[:10])
 
-    def moved(url: str) -> RedirectResponse:
-        # Только 302: постоянный редирект браузер запомнит и для прежнего вида.
-        return RedirectResponse(url, status_code=302, headers={"X-Accel-Expires": "600"})
+    def moved(url: str, *, forever: bool = False) -> RedirectResponse:
+        # Пока видов два, только 302: постоянный редирект браузер запомнит и для прежнего.
+        # Канал сменил имя или темы склеили — после открытия 301, как у прежнего вида.
+        return RedirectResponse(url, status_code=301 if forever and opened else 302,
+                                headers={"X-Accel-Expires": "600"})
+
+    def crumbs(*trail) -> dict:
+        return jsonld.breadcrumbs(settings.site_origin, list(trail))
+
+    def collection(name: str, url: str, rows: list[dict], offset: int = 0) -> dict:
+        listed = jsonld.item_list(settings.site_origin, name, [
+            dict(display_name=r["name"], username=r["username"], platform=r["platform"], username_lower=r["uname"])
+            for r in rows], offset=offset)
+        listed.pop("@context")
+        return {"@context": "https://schema.org", "@type": "CollectionPage", "name": name,
+                "url": settings.site_origin + url, "mainEntity": listed}
 
     @front.exception_handler(FrontUnavailable)
     @front.exception_handler(ShowcaseUnavailable)
@@ -165,6 +210,11 @@ def create_front(old: FastAPI, settings: Settings) -> FastAPI:
     def tabs(q: Query, counts: dict[str, int], link) -> list[dict]:
         return [dict(name="Все" if not p else PLATFORM_NAMES[p], n=counts[p or ""],
                      on=q.platform == p, url=link(p)) for p in (None, *PLATFORMS)]
+
+    def tagged(request: Request, url: str) -> str:
+        """Адрес переезда вместе с рекламными метками: без них Метрика теряет источник визита."""
+        marks = [(k, v) for k, v in request.query_params.multi_items() if k.startswith(TRACKING)]
+        return url + ("&" if "?" in url else "?") + urlencode(marks) if marks else url
 
     def fewer(q: Query) -> list[dict]:
         """Что будет, если убрать одно условие: для пустой выдачи."""
@@ -203,9 +253,10 @@ def create_front(old: FastAPI, settings: Settings) -> FastAPI:
                     products=store.has_products())
 
     def catalog(request: Request, *, platform=None, city=None, topic=None, base: str = "/",
-                tab_url=None, template: str = "catalog.html", nav: str = "catalog", **context):
-        """Подбор, тема и город: одна таблица и один разбор адреса."""
-        q = parse(request.query_params, platform=platform, city=city, topic=topic)
+                tab_url=None, nav: str = "catalog"):
+        """Подбор, площадка, тема и город: одна таблица, один разбор адреса, один шаблон."""
+        params = own_params(request)
+        q = parse(params, platform=platform, city=city, topic=topic)
         if q is None:
             return missing(request, "Такой страницы нет")
         fixed = frozenset(k for k, v in (("city", city), ("cat", topic)) if v)
@@ -215,7 +266,7 @@ def create_front(old: FastAPI, settings: Settings) -> FastAPI:
             main = db.category_main(q.topic)
             if not main:
                 return missing(request, "Такой темы нет")
-            return moved(catalog_url(q.but(topic=main)))
+            return moved(tagged(request, catalog_url(q.but(topic=main))), forever=True)
         if q.city and not place:
             return missing(request, "Такого города нет")
 
@@ -225,9 +276,9 @@ def create_front(old: FastAPI, settings: Settings) -> FastAPI:
 
         # Площадка из `?platform=` формы переезжает в путь, мусор и пустые поля уходят.
         if q.platform != platform:
-            return moved(catalog_url(q))
-        if request.query_params.multi_items() != q.pairs(fixed=fixed):
-            return moved(link(q))
+            return moved(tagged(request, catalog_url(q)))
+        if params.multi_items() != q.pairs(fixed=fixed):
+            return moved(tagged(request, link(q)))
         same = known(request)
         if same:
             return same
@@ -241,30 +292,94 @@ def create_front(old: FastAPI, settings: Settings) -> FastAPI:
                 return tab_url(p)
             return catalog_url(q.but(platform=p))
 
+        # Что задано адресом, условием не считается: `/city/kazan` — сама подборка.
+        extra = q.conditions - len(fixed)
+        whole = not extra                       # подборка целиком, без условий поверх адреса
+        first = whole and q.page == 1 and not q.sort
+        kind, slug = ("topic", topic) if topic else ("city", city) if city else ("all", "")
+        group = store.norms(kind, slug)
+        stats = group.get(platform or "")
+        words = view.page_words(kind, group, platform=platform, place=place, theme=theme, page=q.page,
+                                total=(stats or {}).get("channels") or 0, built_at=built(),
+                                size=settings.page_size)
+        heading = view.heading(found.total, platform=q.platform, city=place, topic=theme)
+        name = words["h1"] if whole else f"{num(found.total)} {heading}"
+        canonical = base
+        if not whole and q.topic and not topic and not q.city and q.conditions == 1:
+            canonical = view.topic_url(q.topic, q.platform)     # `/tg?cat=…` это та же посадочная
+        elif whole and q.page > 1:
+            canonical = f"{base}?page={q.page}"
+        robots = None
+        if q.topic == ADULT_CATEGORY or (kind != "all" and (stats or {}).get("channels", 0) < MIN_LANDING_CHANNELS):
+            robots = FOLLOW
+        context: dict = {}
+        if first:
+            links = tuple(p for p in PLATFORMS if group.get(p))
+            context["ld"] = [collection(name, base, found.rows)]
+            if kind == "all" and not platform:
+                context["ld"] += [jsonld.organization(settings.site_origin), jsonld.website(settings.site_origin)]
+            else:
+                context["ld"].append(crumbs(*words["trail"]))
+            if kind != "all":
+                context |= dict(leaders=leaders(q, topic=topic, city=city),
+                                block=view.about_block(kind, q, group, store.norms("all"), store.largest(q),
+                                                       store.companies(topic=topic, city=city, limit=3)[0],
+                                                       theme=theme, place=place),
+                                sizes=view.sizes(stats, link, q),
+                                on=[dict(name=PLATFORM_NAMES[p], n=group[p]["channels"], url=tab_url(p))
+                                    for p in links],
+                                near=near_topics(topic) if topic else near_cities(city))
+            else:
+                context |= home_links(platform)
+        elif not whole and theme and q.conditions == 1 and q.page == 1:
+            context |= dict(summary=store.norms("topic", q.topic).get(q.platform or ""), near=near_topics(q.topic))
         return render(
-            request, template, nav=nav, q=q, cond=conditions(q), found=found, base=base,
+            request, "catalog.html", status=200 if found.total else 404, robots=robots if found.total else FOLLOW,
+            canonical=canonical, nav=nav, q=q, cond=conditions(q), found=found, base=base, kind=kind, whole=whole, heading_text=heading,
+            first=first, stats=stats if first and kind != "all" else None, words=words, name=name,
             rows=view.table(found.rows, usual, default_order=not q.sort),
-            tabs=tabs(q, found.counts, on_platform), place=place, theme=theme,
-            heading=view.heading(found.total, platform=q.platform, city=place, topic=theme),
+            tabs=tabs(q, found.counts, on_platform), place=place, theme=theme, extra=extra,
             sort_link=lambda key: link(q.sorted_by(key)), default_link=link(q.but(sort=None, ascending=False)),
             page_link=lambda n: link(q.but(page=n)), fewer=fewer(q) if not found.total else [],
+            clear=base if fixed else f"/{q.platform or ''}",
             empty_params=",".join(sorted({
                 k.removesuffix("_min").removesuffix("_max") for k, _ in q.pairs()
                 if k not in ("platform", "sort", "dir")})), **context)
 
-    def summary(kind: str, slug: str, platform: str | None) -> dict | None:
-        """Четыре показателя темы, города или площадки."""
-        return store.norms(kind, slug).get(platform or "")
+    def near_topics(slug: str) -> list[dict]:
+        return [dict(name=t["name"], n=t["channels"], url=view.topic_url(t["slug"])) for t in store.near_topics(slug)]
+
+    def near_cities(slug: str) -> list[dict]:
+        """Другие города: близкие по числу каналов. Координат у городов в базе нет."""
+        rows = store.cities()
+        at = next((i for i, c in enumerate(rows) if c["slug"] == slug), 0)
+        start = max(0, min(at - 3, len(rows) - 7))
+        return [dict(name=c["name"], n=c["channels"], url=view.city_url(c["slug"]))
+                for c in rows[start:start + 7] if c["slug"] != slug]
+
+    def home_links(platform: str | None) -> dict:
+        """Низ главной и страниц площадок: обычные ссылки на темы и города, их обходит краулер."""
+        key = platform or ""
+        topics, cities = store.norm_table("topic"), store.norm_table("city")
+        themes = [dict(name=t["name"], n=topics[t["slug"]][key]["channels"], url=view.topic_url(t["slug"], platform))
+                  for t in store.topics() if key in topics[t["slug"]]]
+        towns = [dict(name=c["name"], n=cities[c["slug"]][key]["channels"], url=view.city_url(c["slug"], platform))
+                 for c in store.cities() if key in cities[c["slug"]]] if platform != "yt" else []
+        order = dict(key=lambda x: (-x["n"], x["name"]))
+        towns = sorted((t for t in towns if t["n"] >= MIN_LANDING_CHANNELS), **order)
+        return dict(themes=sorted((t for t in themes if t["n"] >= MIN_LANDING_CHANNELS), **order),
+                    towns=towns[:20], towns_total=len(store.cities()),
+                    whole_base=store.norms("all") if not platform else None)
 
     @front.get("/", response_class=HTMLResponse)
     def main_page(request: Request):
-        slug = request.query_params.get("cat")
-        return catalog(request, stats=summary("topic", slug, None) if slug else None)
+        return catalog(request)
 
     def leaders(q: Query, *, topic=None, city=None) -> dict:
         companies, _ = store.companies(topic=topic, city=city, limit=5)
-        return dict(growth=[ranked(r, "growth") for r in store.ranking("growth", q, 5)],
-                    views=[ranked(r, "views") for r in store.ranking("views", q, 5)], companies=companies)
+        return dict(growth=[ranked(r, "growth", short=True) for r in store.ranking("growth", q, 5)],
+                    views=[ranked(r, "views", short=True) for r in store.ranking("views", q, 5)], companies=companies,
+                    whole=store.norms("topic", topic).get("") if topic else store.norms("city", city).get(""))
 
     @front.get("/category/{slug}", response_class=HTMLResponse)
     @front.get("/category/{slug}/{platform}", response_class=HTMLResponse)
@@ -273,12 +388,9 @@ def create_front(old: FastAPI, settings: Settings) -> FastAPI:
             return missing(request)
         if not store.topic(slug):
             main = db.category_main(slug)
-            return moved(view.topic_url(main, platform)) if main else missing(request, "Такой темы нет")
-        first = not request.query_params
+            return moved(view.topic_url(main, platform), forever=True) if main else missing(request, "Такой темы нет")
         return catalog(request, platform=platform, topic=slug, base=view.topic_url(slug, platform),
-                       tab_url=lambda p: view.topic_url(slug, p), template="topic.html", nav="topics",
-                       stats=summary("topic", slug, platform),
-                       leaders=leaders(Query(topic=slug, platform=platform), topic=slug) if first else None)
+                       tab_url=lambda p: view.topic_url(slug, p), nav="topics")
 
     @front.get("/city/{slug}", response_class=HTMLResponse)
     @front.get("/city/{slug}/{platform}", response_class=HTMLResponse)
@@ -287,11 +399,8 @@ def create_front(old: FastAPI, settings: Settings) -> FastAPI:
             return missing(request)
         if not store.city(slug):
             return missing(request, "Такого города нет")
-        first = not request.query_params
         return catalog(request, platform=platform, city=slug, base=view.city_url(slug, platform),
-                       tab_url=lambda p: view.city_url(slug, p), template="topic.html", nav="cities",
-                       stats=summary("city", slug, platform),
-                       leaders=leaders(Query(city=slug, platform=platform), city=slug) if first else None)
+                       tab_url=lambda p: view.city_url(slug, p), nav="cities")
 
     @front.get("/city")
     def city_find(request: Request):
@@ -324,7 +433,8 @@ def create_front(old: FastAPI, settings: Settings) -> FastAPI:
             return "/topics" + (f"?{urlencode(pairs)}" if pairs else "")
 
         return known(request) or render(
-            request, "topics.html", nav="topics", items=items, sort=key,
+            request, "topics.html", nav="topics", items=items, sort=key, total=len(store.topics()),
+            meta=store.meta(), collections=collections_total(),
             sort_link=lambda k: link(platform, k),
             tabs=[dict(name="Все площадки" if not p else PLATFORM_NAMES[p], url=link(p, key), on=p == platform)
                   for p in (None, *PLATFORMS)])
@@ -345,6 +455,12 @@ def create_front(old: FastAPI, settings: Settings) -> FastAPI:
             total=len(store.cities()), top=20 if not words else len(items),
             sort_link=lambda k: "/cities" if k == "channels" else f"/cities?sort={k}")
 
+    def collections_total() -> int:
+        """Сколько подборок на «Все подборки»: площадки, темы и города вместе с их площадками."""
+        topics, cities = store.norm_table("topic"), store.norm_table("city")
+        return len(PLATFORMS) + sum(len(topics[t["slug"]]) for t in store.topics()) + sum(
+            1 + sum(p in cities[c["slug"]] for p in PLATFORMS[:3]) for c in store.cities() if c["channels"] >= 20)
+
     @front.get("/podborki", response_class=HTMLResponse)
     def collections_page(request: Request):
         topics, cities, whole = store.norm_table("topic"), store.norm_table("city"), store.norms("all")
@@ -356,9 +472,8 @@ def create_front(old: FastAPI, settings: Settings) -> FastAPI:
 
         themes = lines(store.topics(), topics, view.topic_url, PLATFORMS)
         towns = lines([c for c in store.cities() if c["channels"] >= 20], cities, view.city_url, PLATFORMS[:3])
-        total = 4 + sum(1 + sum(bool(n) for _, n, _ in line["by"]) for line in themes + towns)
         return known(request) or render(request, "collections.html", nav="topics", topics=themes, cities=towns,
-                                        whole=whole, total=total)
+                                        whole=whole, total=collections_total())
 
     @front.get("/about", response_class=HTMLResponse)
     def about_page(request: Request):
@@ -367,11 +482,12 @@ def create_front(old: FastAPI, settings: Settings) -> FastAPI:
 
     @front.get("/menu", response_class=HTMLResponse)
     def menu_page(request: Request):
-        return known(request) or render(request, "menu.html", nav="menu")
+        return known(request) or render(request, "menu.html", nav="menu", robots=FOLLOW)
 
     # ── рейтинги ─────────────────────────────────────────────────────────
-    def ranked(r: dict, kind: str) -> dict:
-        place = " · ".join(filter(None, (r["topic"], r["city"])))
+    def ranked(r: dict, kind: str, *, short: bool = False) -> dict:
+        # На странице темы и города повторять их в каждой строке незачем.
+        place = "" if short else " · ".join(filter(None, (r["topic"], r["city"])))
         subs = f"{view.short(r['subs'])} {view.plural_short(r['subs'])}"
         if kind in ("growth", "decline"):
             lead = (f"{view.delta(r['d28'])} {view.plural_short(abs(r['d28']))}" if r["d28"] else subs)
@@ -385,7 +501,8 @@ def create_front(old: FastAPI, settings: Settings) -> FastAPI:
 
     @front.get("/rankings", response_class=HTMLResponse)
     def rankings_page(request: Request):
-        q = parse(request.query_params)
+        params = own_params(request)
+        q = parse(params)
         if q is None or q.page != 1 or q.sort:
             return moved("/rankings")
         if (q.topic and not store.topic(q.topic)) or (q.city and not store.city(q.city)):
@@ -396,7 +513,7 @@ def create_front(old: FastAPI, settings: Settings) -> FastAPI:
             return "/rankings" + (f"?{query_string(pairs)}" if pairs else "")
 
         pairs = ([("platform", q.platform)] if q.platform else []) + q.pairs()
-        if request.query_params.multi_items() != pairs:
+        if params.multi_items() != pairs:
             return moved(link(q))
         same = known(request)
         if same:
@@ -444,7 +561,8 @@ def create_front(old: FastAPI, settings: Settings) -> FastAPI:
         group = store.norms("topic", topic) if topic else store.norms("city", city) if city else store.norms("all")
         # Число предпринимателей известно для темы или города, но не для их пересечения.
         sole = group.get("") if not (topic and city) and not asked and not kind else None
-        return render(request, "advertisers.html", nav="advertisers", items=items, total=total, page=page,
+        return render(request, "advertisers.html", nav="advertisers", items=items,
+                      canonical="/advertisers" + (f"?page={page}" if page > 1 and not (asked or topic or city or kind) else ""), total=total, page=page,
                       pages=pages, page_link=link, asked=asked, topic=topic, city=city, kind=kind, kinds=kinds,
                       topics=store.topics(), cities=store.cities(), sole=sole,
                       widest=max((i["channels"] for i in items), default=1))
@@ -461,7 +579,9 @@ def create_front(old: FastAPI, settings: Settings) -> FastAPI:
         rows = [dict(view.row(r, usual, "advertiser"), company_views=r["company_views"], last_at=r["last_at"],
                      last_url=r["last_url"], placements=r["placements"])
                 for r in store.company_channels(inn)]
-        return render(request, "advertiser.html", nav="advertisers", company=company, rows=rows)
+        return render(request, "advertiser.html", nav="advertisers", company=company, rows=rows,
+                      robots=None if company["channels"] >= COMPANY_INDEX_FROM else FOLLOW,
+                      ld=[crumbs(("Рекламодатели", "/advertisers"), (company["name"], None))])
 
     # ── сравнение и список ───────────────────────────────────────────────
     @front.get("/compare", response_class=HTMLResponse)
@@ -484,7 +604,8 @@ def create_front(old: FastAPI, settings: Settings) -> FastAPI:
             values = [i[key] for i in items if i[key] is not None]
             if len(values) > 1 and max(values) > min(values):
                 best[key] = max(values)
-        return render(request, "compare.html", nav="compare", items=items, best=best, limit=MAX_COMPARE)
+        return render(request, "compare.html", nav="compare", items=items, best=best, limit=MAX_COMPARE,
+                      robots=FOLLOW)
 
     def list_context(ids: list[int]) -> dict:
         usual = store.norms("all")
@@ -504,13 +625,13 @@ def create_front(old: FastAPI, settings: Settings) -> FastAPI:
     @front.get("/list", response_class=HTMLResponse)
     def list_page(request: Request):
         ids = parse_ids(request.query_params.get("ids"), MAX_LIST)
-        return known(request) or render(request, "list.html", nav="list", shared=bool(ids), limit=MAX_LIST,
+        return known(request) or render(request, "list.html", nav="list", shared=bool(ids), limit=MAX_LIST, robots=CLOSED,
                                         **(list_context(ids) if ids else dict(rows=[], groups=[], order=0)))
 
     @front.get("/api/list", response_class=HTMLResponse)
     def list_part(request: Request):
         """Таблица своего списка: номера каналов знает только браузер."""
-        return render(request, "_list.html", shared=False,
+        return render(request, "_list.html", shared=False, robots=CLOSED,
                       **list_context(parse_ids(request.query_params.get("ids"), MAX_LIST)))
 
     @front.get("/api/channels")
@@ -525,6 +646,81 @@ def create_front(old: FastAPI, settings: Settings) -> FastAPI:
                  grow=round(r["g90"], 1) if r["g90"] is not None else None, adv=r["adv"] or None,
                  topic=r["topic"], city=r["city"], order=bool(r["slug"])) for r in rows]},
             headers={"X-Accel-Expires": str(QUERY_TTL)})
+
+    @front.get("/api/peek/{cid}", response_class=HTMLResponse)
+    def peek(request: Request, cid: int):
+        """Карточка канала при наведении на название: подгружается, на странице её нет."""
+        rows = store.by_ids([cid]) if 0 < cid < 2**53 else []
+        if not rows:
+            return Response(status_code=404, headers={"X-Accel-Expires": "60"})
+        history = db.histories([cid]).get(cid, [])
+        return render(request, "_peek.html", c=rows[0], spark=view.spark(history), robots=CLOSED)
+
+    # ── отзывы ───────────────────────────────────────────────────────────
+    @front.post("/feedback")
+    async def feedback_post(request: Request):
+        """Все пять форм. Скрипт просит JSON, без скриптов человек попадает на «спасибо»."""
+        body = await request.form(max_files=0, max_fields=40)
+        quick = "application/json" in request.headers.get("accept", "")
+        kind = body.get("kind")
+        if kind not in fbk.KINDS:
+            return missing(request)
+        found = fbk.parse(body, kind)
+
+        def answer(ok: bool = True, status: int = 200):
+            if quick:
+                return JSONResponse({"ok": ok}, status_code=status, headers={"X-Accel-Expires": "0"})
+            if not ok:
+                return render(request, "thanks.html", status=status, robots=CLOSED, back=found.page or "/", ok=False)
+            return RedirectResponse("/feedback/thanks?" + urlencode({"back": found.page or "/"}), status_code=303)
+
+        # Приманка заполнена: отвечаем как человеку, в базу не пишем.
+        if body.get(fbk.HONEYPOT):
+            return answer()
+        if found.empty:
+            return answer(False, 422)
+        return answer() if await run_in_threadpool(keep, found) else answer(False, 500)
+
+    def keep(found) -> bool:
+        """Записать отзыв вместе с цифрами, которые сайт показывал в этот момент."""
+        kind = found.kind
+        own = shown = passport = None
+        try:
+            own = store.by_address(found.platform, found.username_lower) if found.platform else None
+            if own:
+                shown = dict({k: own[k] for k in ("subs", "views", "views_ad", "rate", "g90", "adv", "topic", "city")},
+                             schema=store.meta().schema)
+                if kind in ("wrong", "passport"):
+                    passport = db.passports([own["id"]]).get(own["id"])
+        except Exception as exc:
+            # Цифры не прочитались: сам отзыв важнее, пишем без них.
+            log.warning("отзыв без показанных цифр: %s", type(exc).__name__)
+        try:
+            db.submit_feedback(
+                kind=kind, platform=found.platform, username_lower=found.username_lower,
+                display_name=own["name"] if own else None, page=found.page, fields=found.fields, vote=found.vote,
+                details=found.details, contact=found.contact, own=found.own, shown=shown,
+                passport_on=passport["made_on"] if passport else None)
+        except Exception as exc:
+            # Молча терять обращение нельзя, поэтому текст остаётся в журнале. Текста ошибки
+            # нет намеренно: Postgres пишет в него всю строку вместе с контактом.
+            log.error("отзыв не записан (%s): %s, %s/%s, %s: %r", type(exc).__name__, kind, found.platform,
+                      found.username_lower, found.fields, found.details)
+            return False
+        return True
+
+    @front.get("/feedback/thanks", response_class=HTMLResponse)
+    def feedback_thanks(request: Request):
+        return render(request, "thanks.html", robots=CLOSED, ok=True,
+                      back=safe_back(request.query_params.get("back")) or "/")
+
+    # ── карта сайта: страницы, которых не было в прежнем виде ────────────
+    @front.get(PAGES_MAP)
+    def pages_map(request: Request):
+        urls = ["/topics", "/cities", "/rankings", "/advertisers", "/about"]
+        urls += [f"/advertisers/{inn}" for inn in store.company_pages(COMPANY_INDEX_FROM)[:settings.sitemap_chunk]]
+        xml = templates.get_template("sitemap_sections.xml").render(urls=urls, origin=settings.site_origin)
+        return Response(xml, media_type="application/xml", headers={"X-Accel-Expires": str(PAGE_TTL)})
 
     @front.get("/api/count")
     def count_json(request: Request):
@@ -570,13 +766,14 @@ def create_front(old: FastAPI, settings: Settings) -> FastAPI:
             log.warning("поиск недоступен: %s", exc)
             trouble = "down"
         if trouble:
-            return render(request, "search.html", status=503 if trouble == "down" else 200, nav="search",
+            return render(request, "search.html", status=503 if trouble == "down" else 200, nav="search", robots=FOLLOW,
                           text=text, asked_text=text, trouble=trouble, total=0, rows=[], tabs=[])
         pages = max(1, -(-found.total // settings.page_size))
         if page > pages:
             return missing(request, "Такой страницы нет")
         rows = view.table(store.by_ids(found.ids), store.norms("all"), place="search")
-        return render(request, "search.html", nav="search", text=text, asked_text=text, trouble=None, total=found.total, rows=rows,
+        view.mark_hits(rows, text)
+        return render(request, "search.html", nav="search", robots=FOLLOW, text=text, asked_text=text, trouble=None, total=found.total, rows=rows,
                       mode=found.mode, shown=found.shown, page=page, pages=pages,
                       page_link=lambda n: link(platform, n),
                       tabs=[dict(name="Все" if not p else PLATFORM_NAMES[p], n=counts[p or ""], on=p == platform,
@@ -604,27 +801,27 @@ def create_front(old: FastAPI, settings: Settings) -> FastAPI:
     def platform_page(request: Request, platform: str):
         if platform not in PLATFORMS:
             return missing(request)
-        slug = request.query_params.get("cat")
-        return catalog(request, platform=platform, base=f"/{platform}",
-                       stats=summary("topic", slug, platform) if slug else None)
+        return catalog(request, platform=platform, base=f"/{platform}")
 
     @front.get("/{platform}/{username}", response_class=HTMLResponse)
     def channel_page(request: Request, platform: str, username: str):
         if platform not in PLATFORMS:
             return missing(request)
-        if username != username.lower() or request.query_params:
-            return moved(f"/{platform}/{quote(username.lower(), safe='')}")
+        if username != username.lower() or own_params(request):
+            return moved(tagged(request, f"/{platform}/{quote(username.lower(), safe='')}"))
         own = store.by_address(platform, username)
         full = db.channel(platform, username, feed_first=1)
         if not own or not full:
             alias = db.alias_target(platform, username)
             if alias and alias != username:
-                return moved(f"/{platform}/{quote(alias, safe='')}")
+                return moved(tagged(request, f"/{platform}/{quote(alias, safe='')}"), forever=True)
             return missing(request, "Такого канала в базе нет")
         same = known(request)
         if same:
             return same
-        return render(request, "channel.html", nav="catalog", **channel_context(own, full))
+        closed = own["adult"] or (full.get("index_grp") is None and db.index_state().active)
+        return render(request, "channel.html", nav="catalog", robots=FOLLOW if closed else None,
+                      canonical=view.channel_url(own), **channel_context(own, full))
 
     def channel_context(c: dict, full: dict) -> dict:
         platform, cid = c["platform"], c["id"]
@@ -653,21 +850,54 @@ def create_front(old: FastAPI, settings: Settings) -> FastAPI:
         owners = store.post_companies(cid)
         ads = [dict(p, owner=owners.get(p["platform_post_id"]), text=clip_lines(p["text"], 600))
                for p in samples["ads"]]
-        place = next((p for p in full["places"] or [] if theme and p["category_slug"] == theme["slug"]), None)
+        places = full["places"] or []
+        place = next((p for p in places if theme and p["category_slug"] == theme["slug"]), None)
+        town = store.city(c["city_slug"]) if c["city_slug"] else None
+        local = next((p for p in places if town and p["city_slug"] == town["slug"]), None)
+        rank = None
+        if place:
+            rank = dict(n=num(place["rank"]), total=num(place["total"]), url=view.topic_url(theme["slug"], platform),
+                        where=f"по подписчикам в теме «{theme['name']}» {view.IN_PLATFORM[platform]}",
+                        tip="rank")
+        elif local:
+            rank = dict(n=num(local["rank"]), total=num(local["total"]), url=view.city_url(town["slug"], platform),
+                        where=f"по подписчикам среди каналов {town['name_gen']} {view.IN_PLATFORM[platform]}",
+                        tip="rank_city")
         near = db.near(cid)
         elsewhere = store.by_ids(near["links"])
         similar = [r for r in store.by_ids(near["alike"]) if not r["adult"]][:6]
         if not similar:         # ещё без эмбеддинга: соседи по теме и размеру
             similar = [r for r in store.by_ids([r["id"] for r in db.similar(full, limit=7)]) if not r["adult"]][:6]
+        more = []
+        if theme:
+            in_all = store.norms("topic", theme["slug"]).get("") or {}
+            more.append(dict(title=f"Все каналы {view.topic_about(theme)}", links=[
+                (view.IN_PLATFORM[platform], view.topic_url(theme["slug"], platform), in_topic.get("channels")),
+                ("на всех площадках", view.topic_url(theme["slug"]), in_all.get("channels"))]))
+        if town:
+            here = store.norms("city", town["slug"])
+            more.append(dict(title=f"Все каналы {town['name_gen']}", links=[
+                (view.IN_PLATFORM[platform], view.city_url(town["slug"], platform),
+                 (here.get(platform) or {}).get("channels")),
+                ("на всех площадках", view.city_url(town["slug"]), (here.get("") or {}).get("channels"))]))
+        trail = [("Подбор каналов", "/"), (PLATFORM_NAMES[platform], f"/{platform}")]
+        if theme:
+            trail.append((theme["name"], view.topic_url(theme["slug"], platform)))
+        placements = sum(a["placements_count"] for a in full["advertisers"])
+        image = f"{settings.avatar_base}/{c['avatar']}" if c["avatar"] else None
         text = passport.get("about") or clip(strip_ad_contacts(full["description"] or ""), 220)
         return dict(
             c=c, full=full, theme=theme, usual=whole, name=c["name"], initials=view.initials(c["name"]),
             order=view.order_url(c, "card") if c["slug"] else None, text=text, passport=passport,
-            rank=dict(n=num(place["rank"]), total=num(place["total"]), url=view.topic_url(theme["slug"], platform))
-            if place else None,
+            rank=rank, more=[m for m in more if any(n for _, _, n in m["links"])], trail=trail,
+            title=channel_title(full["display_name"], full["username"], platform),
+            description=view.channel_description(c, text),
+            image=image, stats=view.channel_facts(c, theme, placements, built()),
+            ld=[crumbs(*trail, (c["name"], None)),
+                view.profile_ld(settings.site_origin, c, text, full["url"], image, built())],
             headline=view.headline(c, whole.get("rate")), scale=view.scale(c, whole.get("rate")),
             market=view.market(c, theme, in_topic, whole), spark=spark, advertisers=advertisers,
-            placements=sum(a["placements_count"] for a in full["advertisers"]), last_ad=view.day(last_ad),
+            placements=placements, last_ad=view.day(last_ad),
             facts=[f for f in card.conclusion(dict(full, facts=[
                 x for x in full["facts"] or [] if x["kind"] == "views"]))],
             returns=card.returns_line(full, False), ads=ads, plain=samples["plain"],

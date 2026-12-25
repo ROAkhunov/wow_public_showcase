@@ -112,3 +112,12 @@ def pair_heading(slug: str, name: str, platform: str) -> str:
         log.warning("словарь тематик: нет строки для «%s» (%s), у подборки запасной H1 — "
                     "дополнить app/topics.py", name, slug)
     return FALLBACK[platform].format(name=name)
+
+
+#: заголовок пары «город + площадка», город в родительном падеже.
+CITY_HEADINGS = {"tg": "Telegram-каналы {}", "vk": "Группы ВКонтакте {}", "max": "Каналы MAX {}"}
+
+
+def city_heading(platform: str, name_gen: str) -> str:
+    """У YouTube городов в прежнем виде нет, поэтому в словаре выше его тоже нет."""
+    return CITY_HEADINGS.get(platform, "YouTube-каналы {}").format(name_gen)

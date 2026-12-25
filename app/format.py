@@ -138,29 +138,35 @@ def reach_promise(row) -> dict | None:
 #: карточке появился с T-83.
 BRAND = "Fomobase"
 
-#: потолок длины заголовка страницы. Дальше поисковик обрезает его сам, и
-#: обрезает не там, где нам нужно.
+#: длиннее этого из заголовка уходят адрес, затем бренд. Имя не режется никогда:
+#: канал ищут по имени, а конец строки поисковик сократит сам.
 TITLE_LIMIT = 70
 
+#: чем назвать страницу канала на каждой площадке.
+CHANNEL_TITLES = {"tg": "статистика Telegram-канала", "vk": "статистика группы ВКонтакте",
+                  "max": "статистика канала в MAX", "yt": "статистика YouTube-канала"}
+#: вместо имени MAX иногда отдаёт подпись самого приложения.
+_MAX_STUB = re.compile(r"MAX\s*[—–-]\s*быстрое и л[её]гкое приложение", re.I)
 
-def channel_title(name: str, username: str, platform: str, limit: int = TITLE_LIMIT) -> str:
-    """Заголовок страницы канала: имя, площадка, @имя_на_площадке и бренд.
 
-    Запрос человек набирает как «durov телеграм статистика», а в заголовке до
-    T-83 не было ни площадки, ни `@username`, ни бренда. Всё вместе в 70
-    символов помещается не всегда, поэтому лишнее отваливается по порядку: сначала
-    бренд, потом `@имя`, и только потом подрезается имя канала — оно и есть то,
-    что человек ищет глазами в выдаче.
+def channel_name(name: str | None, username: str) -> str:
+    """Имя канала для людей: пустое и служебное заменяет адрес."""
+    name = " ".join((name or "").split())
+    return f"@{username}" if not name or _MAX_STUB.match(name) else name
+
+
+def channel_title(name: str | None, username: str, platform: str) -> str:
+    """Заголовок страницы канала (SEO.md от 25.12.2026): имя целиком, без эмодзи.
+
+    Адрес ставится только у Telegram: там его набирают в поиске. Не помещается —
+    уходит адрес, за ним бренд.
     """
-    name = " ".join((name or username or "").split())
-    for tail in (f"@{username} — статистика канала в {platform} · {BRAND}",
-                 f"@{username} — статистика канала в {platform}",
-                 f"— статистика канала в {platform} · {BRAND}",
-                 f"— статистика канала в {platform}"):
-        room = limit - len(tail) - 1
-        if room >= 12:
-            break
-    return f"{clip(name, room - 1) if len(name) > room else name} {tail}"
+    shown = " ".join(_EMOJI_RUN.sub(" ", channel_name(name, username)).split()) or f"@{username}"
+    tail = CHANNEL_TITLES[platform]
+    options = [f"{shown}: {tail} · {BRAND}", f"{shown}: {tail}"]
+    if platform == "tg" and shown.lstrip("@").lower() != username.lower():
+        options.insert(0, f"{shown} (@{username}): {tail} · {BRAND}")
+    return next((o for o in options if len(o) <= TITLE_LIMIT), options[-1])
 
 
 # ── T-120: описание канала не продаёт рекламу мимо нас ──────────────────────
@@ -184,6 +190,9 @@ _EMOJI = (
     "⤀-⥿"          # стрелки дополнительные
     "〰〽㊗㊙"
 )
+
+#: эмодзи вместе с невидимыми склейками и вариантами начертания.
+_EMOJI_RUN = re.compile(f"[{_EMOJI}\ufe0e\ufe0f\u200d\u20e3\U000e0020-\U000e007f]+")
 
 #: токен контакта; порядок важен: почта раньше @ника, ссылка раньше голого домена
 CONTACT_RE = re.compile(

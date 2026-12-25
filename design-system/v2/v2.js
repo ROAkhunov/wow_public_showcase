@@ -203,7 +203,7 @@
       dense(); return;
     }
     if ((b = e.target.closest('[data-open-cond]'))) { var c = $('.cond'); c.classList.toggle('open'); b.setAttribute('aria-expanded', c.classList.contains('open')); return; }
-    all('details.dd[open]').forEach(function (x) { if (!x.contains(e.target)) x.open = false; });
+    all('details.dd[open], details.fb[open]').forEach(function (x) { if (!x.contains(e.target)) x.open = false; });
   });
   function dense() {
     var on = d.documentElement.classList.contains('dense');
@@ -256,6 +256,105 @@
     }, 350);
   }
 
+  var order = $('[data-sort]');
+  if (order) order.addEventListener('change', function () {
+    var p = new URLSearchParams(location.search);
+    ['sort', 'dir', 'page'].forEach(function (k) { p.delete(k); });
+    if (order.value) { p.set('sort', order.value); goal('sort_change', { column: order.value }); }
+    location.href = location.pathname + (p.toString() ? '?' + p : '');
+  });
+
+  // ── подсказки к цифрам и карточка канала. Текст берётся со страницы, карточка грузится при наведении
+  var tip = null, tipFor = null, tipTimer, hover = window.matchMedia('(hover:hover)').matches, cards = {}, over = null;
+  function hide() { clearTimeout(tipTimer); if (tip) tip.remove(); tip = tipFor = null; }
+  function put(el, at) {
+    d.body.appendChild(el);
+    var a = at.getBoundingClientRect(), w = el.offsetWidth, h = el.offsetHeight;
+    el.style.left = Math.max(8, Math.min(a.left, innerWidth - w - 8)) + 'px';
+    el.style.top = (a.bottom + 6 + h > innerHeight && a.top > h + 6 ? a.top - h - 6 : a.bottom + 6) + 'px';
+  }
+  function words(el) { var t = el.dataset.tip, own = el.dataset.t && $('#t-' + el.dataset.t); return t || (own ? own.textContent : ''); }
+  function showTip(el) {
+    var text = words(el); hide(); if (!text) return;
+    tip = d.createElement('div'); tip.className = 'tp'; tip.textContent = text; tip.setAttribute('role', 'tooltip'); tipFor = el; put(tip, el);
+  }
+  function showCard(a) {
+    var id = a.dataset.peek;
+    (cards[id] = cards[id] || fetch('/api/peek/' + id).then(function (r) { if (!r.ok) throw 0; return r.text(); })).then(function (html) {
+      if (over !== a) return;
+      hide(); tip = d.createElement('div'); tip.className = 'card'; tip.innerHTML = html; tipFor = a; put(tip, a); goal('peek_open', { place: place || 'page' });
+    }).catch(function () { delete cards[id]; });
+  }
+  d.addEventListener('mouseover', function (e) {
+    if (!hover) return;
+    if (tip && tip.contains(e.target)) { clearTimeout(tipTimer); return; }
+    var a = e.target.closest('[data-peek]'), el = a || e.target.closest('[data-t],[data-tip]');
+    if (el === over && el) { if (el === tipFor) clearTimeout(tipTimer); return; }
+    over = el; clearTimeout(tipTimer);
+    if (!el) { if (tip) tipTimer = setTimeout(hide, tip.className === 'card' ? 200 : 0); return; }
+    tipTimer = setTimeout(function () { if (a) showCard(a); else showTip(el); }, 300);
+  });
+  d.addEventListener('focusin', function (e) { if (e.target.matches('[data-t]') && e.target.matches(':focus-visible')) showTip(e.target); });
+  d.addEventListener('focusout', function () { if (tip && tip.className === 'tp') hide(); });
+  // Касание: подсказка у того, что само никуда не ведёт.
+  d.addEventListener('click', function (e) {
+    if (hover) return;
+    var el = e.target.closest('[data-t],[data-tip]'), same = el && el === tipFor;
+    hide(); if (el && !same && !e.target.closest('a,button,label')) showTip(el);
+  });
+  window.addEventListener('scroll', hide, { passive: true, capture: true });
+  d.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape') return;
+    over = null; hide();
+    all('details.fb[open], details.dd[open]').forEach(function (x) { x.open = false; $('summary', x).focus(); });
+  });
+
+  // ── отзывы: та же отправка, но без перезагрузки
+  function sent(f, text) { var p = d.createElement('p'); p.className = 'ok'; p.textContent = text; p.tabIndex = -1; f.textContent = ''; f.appendChild(p); $('#say').textContent = text; }
+  function send(f, data, done) {
+    return fetch('/feedback', { method: 'POST', headers: { Accept: 'application/json' }, body: new URLSearchParams(data) })
+      .then(function (r) { if (!r.ok) throw r.status; done(); })
+      .catch(function (x) { toast(x === 422 ? 'Напишите пару слов или отметьте, что неверно' : x === 429 || x === 503 ? 'Слишком часто. Попробуйте через минуту' : 'Не получилось отправить, попробуйте ещё раз'); });
+  }
+  d.addEventListener('submit', function (e) {
+    var f = e.target.closest('[data-fb]'); if (!f || f.dataset.busy) { if (f) e.preventDefault(); return; }
+    e.preventDefault(); f.dataset.busy = '1';
+    var data = new FormData(f), b = e.submitter, kind = f.dataset.fb;
+    if (b && b.name) data.append(b.name, b.value);
+    var vote = data.get('vote');
+    send(f, data, function () {
+      if (kind === 'passport') goal('passport_vote', { vote: vote }); else goal('feedback_sent', { form: kind });
+      if (kind === 'found') { try { localStorage.setItem('fb.asked', String(Date.now())); } catch (x) {} }
+      sent(f, vote === 'yes' && f.dataset.yes ? f.dataset.yes : f.dataset.done);
+      if (f.hasAttribute('data-fix') && vote === 'no') {
+        var fix = d.createElement('button'); fix.type = 'button'; fix.className = 'lk'; fix.textContent = 'Что исправить?';
+        fix.addEventListener('click', function (x) {
+          x.stopPropagation(); var w = $('details.fb [data-fb=wrong]'); if (!w) return;
+          w.parentNode.open = true; var box = $('[value=about]', w); if (box) box.checked = true;
+          w.parentNode.scrollIntoView({ block: 'center' }); var t = $('textarea', w); if (t) t.focus();
+        });
+        f.appendChild(fix);
+      }
+    }).then(function () { delete f.dataset.busy; });
+  });
+  // «Нашли подходящий канал?» — не чаще раза в месяц и не на первой же странице визита.
+  var ask = $('[data-ask]');
+  if (ask) {
+    var pages = 1, last = 0;
+    try { pages = (+sessionStorage.getItem('fb.pages') || 0) + 1; sessionStorage.setItem('fb.pages', pages); last = +localStorage.getItem('fb.asked') || 0; } catch (e) {}
+    if (pages > 2 && Date.now() - last > 30 * 864e5) ask.hidden = false;
+  }
+
+  // ── графики рисуются один раз, когда попали на экран
+  var draws = all('.draw');
+  if (!window.IntersectionObserver) draws.forEach(function (x) { x.classList.add('seen'); });
+  else {
+    var eye = new IntersectionObserver(function (found) {
+      found.forEach(function (x) { if (x.isIntersecting) { x.target.classList.add('seen'); eye.unobserve(x.target); } });
+    }, { threshold: 0.15 });
+    draws.forEach(function (x) { eye.observe(x); });
+  }
+
   // ── подсказки поиска
   all('[data-find]').forEach(function (f, n) {
     var input = $('input', f), pop = null, at = -1, wait, turn = 0;
@@ -263,7 +362,7 @@
     function close() { if (pop) pop.remove(); pop = null; at = -1; input.setAttribute('aria-expanded', 'false'); input.removeAttribute('aria-activedescendant'); }
     function show(items) {
       close(); if (!items.length) return;
-      pop = d.createElement('div'); pop.className = 'pop'; pop.id = 'pop' + n; pop.setAttribute('role', 'listbox');
+      pop = d.createElement('div'); pop.className = 'sug'; pop.id = 'pop' + n; pop.setAttribute('role', 'listbox');
       items.forEach(function (it, i) {
         var a = d.createElement('a'); a.href = it.url; a.id = 'pop' + n + '-' + i; a.setAttribute('role', 'option'); a.tabIndex = -1;
         a.setAttribute('data-goal', 'suggest_click'); a.setAttribute('data-p', JSON.stringify({ platform: it.platform }));

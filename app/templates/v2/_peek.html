@@ -1,0 +1,4 @@
+{% import "v2/_macros.html" as m with context %}
+<b>{{ c.name }}</b>{% if c.about %}<p>{{ c.about }}</p>{% endif %}{% if c.readers %}<span class="lb">Кто читает</span><p>{{ c.readers }}</p>{% endif %}
+{% if spark %}<span class="lb">Подписчики за 90 дней</span><div class="hl n"><span>{{ v2.short(spark.first) }}</span><span>{{ v2.short(spark.last) }}</span></div><svg class="spark" viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="{{ spark.label }}"><polyline points="{{ spark.points }}"/></svg>{% endif %}
+<p style="margin-top:8px"><a class="u" href="/report?platform={{ c.platform }}&amp;channel={{ c.uname | urlencode }}">Данные неверны? Сообщите</a></p>

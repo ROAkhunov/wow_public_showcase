@@ -67,6 +67,9 @@ class Settings:
     search_index: str = "/var/lib/wow-showcase/search.sqlite"
     #: файл нового фронта; собирает его `deploy/front_build.py` (`SHOWCASE_FRONT_FILE`).
     front_file: str = "/var/lib/wow-showcase/front.sqlite"
+    #: новый вид — основной (`SHOWCASE_FRONT_OPEN=1`): поисковик видит его, а прежний
+    #: закрыт. Менять вместе с `map $cookie_fb_ui` в nginx и только по слову CEO.
+    front_open: bool = False
 
 
 def from_env() -> Settings:
@@ -83,6 +86,7 @@ def from_env() -> Settings:
         indexnow_key=indexnow_key(os.getenv("SHOWCASE_INDEXNOW_KEY")),
         search_index=os.getenv("SHOWCASE_SEARCH_INDEX") or Settings.search_index,
         front_file=os.getenv("SHOWCASE_FRONT_FILE") or Settings.front_file,
+        front_open=os.getenv("SHOWCASE_FRONT_OPEN", "0") in ("1", "true", "True"),
         pool_max=env_number("SHOWCASE_POOL_MAX", Settings.pool_max, int, minimum=1),
         pool_wait=env_number("SHOWCASE_POOL_WAIT", Settings.pool_wait, float, minimum=0),
     )

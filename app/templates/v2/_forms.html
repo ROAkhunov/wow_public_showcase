@@ -1,0 +1,29 @@
+{# Формы отзывов. Работают без скриптов: <details> и обычная отправка, v2.js только убирает перезагрузку.
+   Обязательных полей нет, кроме ссылки в «Не нашли свой канал?». #}
+{% macro start(kind, c=none) %}<input type="hidden" name="kind" value="{{ kind }}"><input type="hidden" name="page" value="{{ '/' ~ request.url.path.lstrip('/\\') }}">{% if c %}<input type="hidden" name="platform" value="{{ c.platform }}"><input type="hidden" name="channel" value="{{ c.uname }}">{% endif %}<label class="hp" aria-hidden="true">Не заполняйте это поле<input name="{{ v2_trap }}" tabindex="-1" autocomplete="off"></label>{% endmacro %}
+
+{% macro contact() %}<input class="in ym-disable-keys ym-hide-content" name="contact" maxlength="200" placeholder="Почта или Telegram, если нужен ответ" aria-label="Почта или Telegram, если нужен ответ"><p class="note">Отправляя форму, вы соглашаетесь с обработкой указанных данных на условиях <a class="u" href="/privacy">политики обработки персональных данных</a></p>{% endmacro %}
+
+{% macro chips(name, items) %}<div class="chips">{% for k, label in items %}<label class="chip"><input type="checkbox" name="{{ name }}" value="{{ k }}">{{ label }}</label>{% endfor %}</div>{% endmacro %}
+
+{% macro wrong(c, title='Данные неверны?') %}
+<details class="fb" data-goal-open="feedback_open" data-p='{"form":"wrong"}'><summary class="u">{{ title }}</summary><form class="pop ff" action="/feedback" method="post" data-fb="wrong" data-done="Спасибо, сообщение у нас. Сверим с источником и исправим, если ошиблись.">{{ start('wrong', c) }}
+<b>Что неверно?</b>{{ chips('field', v2_wrong.items()) }}<textarea class="in ym-disable-keys ym-hide-content" name="details" maxlength="3000" placeholder="Как правильно? Можно ссылкой" aria-label="Как правильно? Можно ссылкой"></textarea>{{ contact() }}<label class="ckl"><input class="ck" type="checkbox" name="own" value="1">Это мой канал</label><button class="bt bk">Отправить</button></form></details>
+{% endmacro %}
+
+{% macro service() %}
+<details class="fb" data-goal-open="feedback_open" data-p='{"form":"service"}'><summary>Отзыв о сервисе</summary><form class="pop lu ff" action="/feedback" method="post" data-fb="service" data-done="Спасибо, прочитаем. Ответим, если вы оставили контакт.">{{ start('service') }}
+<b>Чего не хватает в Fomobase?</b><textarea class="in ym-disable-keys ym-hide-content" name="details" maxlength="3000" required aria-label="Чего не хватает в Fomobase?"></textarea>{{ contact() }}<button class="bt bk">Отправить</button></form></details>
+{% endmacro %}
+
+{% macro add(title='Не нашли свой канал?') %}
+<form class="ask pn" style="padding:12px 16px" action="/feedback" method="post" data-fb="add" data-done="Спасибо, ссылка у нас.">{{ start('add') }}<b style="color:var(--ink)">{{ title }}</b><span>Пришлите ссылку, проверим и добавим.</span><input class="in ym-disable-keys" name="details" maxlength="300" required placeholder="Ссылка на канал" aria-label="Ссылка на канал"><button class="bt">Отправить</button></form>
+{% endmacro %}
+
+{% macro found() %}
+<form class="ask pn" style="padding:12px 16px" action="/feedback" method="post" data-fb="found" data-done="Спасибо, учтём." data-yes="Спасибо!">{{ start('found') }}<b style="color:var(--ink)">Нашли подходящий канал?</b><label class="chip m"><input type="radio" name="vote" value="yes" required>Да</label><label class="chip m"><input type="radio" name="vote" value="no">Пока нет</label><span class="why"><span>Что помешало?</span>{% for k, label in v2_why.items() %}<label class="chip m"><input type="checkbox" name="field" value="{{ k }}">{{ label }}</label>{% endfor %}</span><button class="bt m">Отправить</button></form>
+{% endmacro %}
+
+{% macro passport(c) %}
+<form class="ask in1" action="/feedback" method="post" data-fb="passport" data-done="Спасибо" data-fix>{{ start('passport', c) }}<span>Похоже на правду?</span><button class="chip xs" name="vote" value="yes">Да</button><button class="chip xs" name="vote" value="no">Нет</button></form>
+{% endmacro %}

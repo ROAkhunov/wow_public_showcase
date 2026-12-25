@@ -544,6 +544,17 @@ class Showcase:
                 VALUES (%s, %s, %s, %s, %s, %s, %s)
             """, (platform, username_lower, display_name, kind, details, email, referrer))
 
+    def submit_feedback(self, **row) -> None:
+        """Отзыв из нового фронта в `public.feedback`. От живости дампа не зависит."""
+        row["shown"] = psycopg2.extras.Json(row["shown"]) if row.get("shown") else None
+        with self._raw_cursor() as cur:
+            cur.execute("""
+                INSERT INTO public.feedback (kind, platform, username_lower, display_name, page, fields, vote,
+                                             details, contact, own, shown, passport_on)
+                VALUES (%(kind)s, %(platform)s, %(username_lower)s, %(display_name)s, %(page)s, %(fields)s,
+                        %(vote)s, %(details)s, %(contact)s, %(own)s, %(shown)s, %(passport_on)s)
+            """, row)
+
     # ── прежние адреса канала (T-83) ─────────────────────────────────────
     def alias_target(self, platform: str, username_lower: str) -> str | None:
         """Текущее имя канала, который раньше жил по этому адресу.

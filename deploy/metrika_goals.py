@@ -36,6 +36,10 @@ GOALS = {
     "advertiser_open": ("Открыли рекламодателя", False),
     "similar_click": ("Похожий канал", False),
     "report_sent": ("Сообщили о неточности", False),
+    "feedback_open": ("Открыли форму отзыва", False),
+    "feedback_sent": ("Отправили отзыв", False),
+    "peek_open": ("Карточка канала при наведении", False),
+    "passport_vote": ("Оценили описание канала", False),
     "ui_old": ("Вернули прежний вид", False),
 }
 FUNNEL = "Новый вид: условия, карточка, заказ"

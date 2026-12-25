@@ -1,21 +1,27 @@
 {# Общие куски страниц. Цифры и слова готовит app/v2/view.py. #}
 {% macro pf(code) %}<svg class="pf" aria-hidden="true"><use href="#pf-{{ code }}"/></svg>{% endmacro %}
 
-{% macro ava(r, size='', base='') %}{% if r.avatar %}<img class="av {{ size }}" src="{{ base }}/{{ r.avatar }}" alt="" loading="lazy" width="32" height="32" data-i="{{ v2.initials(r.name) }}">{% else %}<span class="av {{ size }}" aria-hidden="true">{{ v2.initials(r.name) }}</span>{% endif %}{% endmacro %}
+{% macro ava(r, size='', base='') %}{% if r.avatar %}<img class="av {{ size }}" src="{{ base }}/{{ r.avatar }}" alt="" loading="lazy" width="{{ {'s28': 28, 's72': 72, 's112': 112}.get(size, 40) }}" height="{{ {'s28': 28, 's72': 72, 's112': 112}.get(size, 40) }}" data-i="{{ v2.initials(r.name) }}">{% else %}<span class="av {{ size }}" aria-hidden="true">{{ v2.initials(r.name) }}</span>{% endif %}{% endmacro %}
 
-{% macro ratebar(b) %}{% if b %}<span class="rb" title="{{ b.tip }}" role="img" aria-label="{{ b.tip }}">{% if b.width %}<i{% if b.low %} class="lo"{% endif %} style="left:{{ b.left }}px;width:{{ b.width }}px"></i>{% endif %}{% if b.cut is not none %}<u style="left:{{ b.cut }}px"></u>{% endif %}</span>{% endif %}{% endmacro %}
+{# Подсказка: текст стоит на странице один раз, отсюда на него только ссылка. #}
+{% macro t(key) %}data-t="{{ key }}" aria-describedby="t-{{ key }}"{% endmacro %}
+{% macro tiplist(keys) %}<div hidden>{% for k, text in v2.tips(keys, v2_meta().built_at) %}<span id="t-{{ k }}">{{ text }}</span>{% endfor %}</div>{% endmacro %}
 
-{% macro order(r, place) %}{% if r.order %}<a class="ord" href="{{ r.order }}" target="_blank" rel="noopener nofollow" data-goal="order_click" data-p='{"place":"{{ place }}","platform":"{{ r.platform }}"}'>Заказать</a>{% else %}<span class="own">заказ<br>у владельца</span>{% endif %}{% endmacro %}
+{% macro ratebar(b) %}{% if b %}<span class="rb" data-tip="{{ b.tip }}" role="img" aria-label="{{ b.tip }}">{% if b.width %}<i{% if b.low %} class="lo"{% endif %} style="left:{{ b.left }}px;width:{{ b.width }}px"></i>{% endif %}{% if b.cut is not none %}<u style="left:{{ b.cut }}px"></u>{% endif %}</span>{% endif %}{% endmacro %}
+
+{% macro order(r, place) %}{% if r.order %}<a class="ord" href="{{ r.order }}" target="_blank" rel="sponsored nofollow noopener" data-goal="order_click" data-p='{"place":"{{ place }}","platform":"{{ r.platform }}"}'>Заказать</a>{% else %}<span class="own" {{ t('own') }}>заказ<br>у владельца</span>{% endif %}{% endmacro %}
 
 {% macro head(key, name, note='', q=none, sort_link=none, cls='') %}
-<th scope="col" class="{{ cls }}"{% if q and q.sort == key %} aria-sort="{{ 'ascending' if q.ascending else 'descending' }}"{% endif %}>{% if sort_link %}<a href="{{ sort_link(key) }}" rel="nofollow" data-goal="sort_change" data-p='{"column":"{{ key }}"}'>{{ name }} <i>{% if q and q.sort == key %}{{ '↑' if q.ascending else '↓' }}{% else %}↕{% endif %}</i></a>{% else %}{{ name }}{% endif %}{% if note %}<small>{{ note }}</small>{% endif %}</th>
+<th scope="col" class="{{ cls }}"{% if q and q.sort == key %} aria-sort="{{ 'ascending' if q.ascending else 'descending' }}"{% endif %}>{% if sort_link %}<a href="{{ sort_link(key) }}" rel="nofollow" {{ t(key) }} data-goal="sort_change" data-p='{"column":"{{ key }}"}'>{{ name }}<i>{% if q and q.sort == key %}{{ '↑' if q.ascending else '↓' }}{% else %}↕{% endif %}</i></a>{% else %}<span {{ t(key) }}>{{ name }}</span>{% endif %}{% if key == 'rate' %}<small class="ax"><span>ниже</span><span></span><span>выше обычного</span></small>{% elif note %}<small>{{ note }}</small>{% endif %}</th>
 {% endmacro %}
+
+{% macro dash(r) %}<span class="dim" {{ t('max' if r.platform == 'max' else 'noviews') }}>—</span>{% endmacro %}
 
 {% macro channels(rows, base, q=none, sort_link=none, place='table', comments=false) %}
 <div class="tw"><table class="t" data-place="{{ place }}">
 <thead><tr><th class="c-ck"><span class="vh">Выбор</span></th><th scope="col">Канал</th>
 {{ head('views', 'Просмотров у поста', 'обычно', q, sort_link, 'r c-v') }}
-<th scope="col" class="c-r"{% if q and q.sort == 'rate' %} aria-sort="{{ 'ascending' if q.ascending else 'descending' }}"{% endif %}>{% if sort_link %}<a href="{{ sort_link('rate') }}" rel="nofollow" data-goal="sort_change" data-p='{"column":"rate"}'>Видят пост, % <i>{% if q and q.sort == 'rate' %}{{ '↑' if q.ascending else '↓' }}{% else %}↕{% endif %}</i></a>{% else %}Видят пост, %{% endif %}<small class="ax"><span>ниже</span><span></span><span>выше обычного</span></small></th>
+{{ head('rate', 'Видят пост, %', '', q, sort_link, 'c-r') }}
 {{ head('subs', 'Подписчиков', '', q, sort_link, 'r c-s') }}
 {{ head('grow', 'Прирост', 'за 90 дней', q, sort_link, 'r c-g') }}
 {{ head('adv', 'Рекламодателей', 'за полгода', q, sort_link, 'r c-a') }}
@@ -25,58 +31,58 @@
 {% if r.divider %}<tr class="div"><td class="div" colspan="8">Дальше каналы, которые через Fomobase заказать нельзя: договаривайтесь с владельцем</td></tr>{% endif %}
 <tr class="row" data-id="{{ r.id }}" data-pf="{{ r.platform }}" data-v="{{ r.views if r.views is not none else '' }}" data-s="{{ r.subs or 0 }}">
 <td class="pick"><label><input class="ck" type="checkbox" aria-label="Выбрать {{ r.name }}"></label></td>
-<td class="name"><div class="who">{{ ava(r, '', base) }}<div><div class="nm"><a class="el" href="{{ r.url }}">{{ r.name }}</a><span class="plat">{{ pf(r.platform) }} {{ r.code }}</span></div>
+<td class="name"><div class="who">{{ ava(r, '', base) }}<div><div class="nm"><a class="el" href="{{ r.url }}" data-peek="{{ r.id }}">{{ r.name }}</a><span class="plat">{{ pf(r.platform) }} {{ r.code }}</span>{% if r.siblings %}<span class="plat dt" {{ t('more') }}>+ ещё</span>{% endif %}</div>
 {%- if comments %}<button class="cm el ym-hide-content" type="button" data-comment="{{ r.id }}">Добавить комментарий</button>{% else %}<div class="sub el about">{{ r.who }}</div>{% endif %}</div></div></td>
-<td class="r c-v" data-l="Просмотров у поста"><span class="n">{{ r.views_shown }}</span>{% if r.ad_shown %}<div class="sub"><i class="sq"></i>в рекламе ≈{{ r.ad_shown }}</div>{% endif %}</td>
-<td class="c-r" data-l="Видят пост"><span class="rate"><span class="n">{{ r.rate_shown }}</span>{{ ratebar(r.bar) }}</span>{% if r.over %}<div class="sub">видят и неподписчики</div>{% endif %}</td>
+<td class="r c-v" data-l="Просмотров у поста">{% if r.views is none %}{{ dash(r) }}{% else %}<span class="n">{{ r.views_shown }}</span>{% endif %}{% if r.ad_shown %}<div class="sub adt" {{ t('ad') }}>в рекламе ≈{{ r.ad_shown }}</div>{% endif %}</td>
+<td class="c-r" data-l="Видят пост">{% if r.rate is none %}{{ dash(r) }}{% else %}<span class="rate">{{ ratebar(r.bar) }}<span class="n">{{ r.rate_shown }}</span></span>{% if r.over %}<div class="sub">видят и неподписчики</div>{% endif %}{% endif %}</td>
 <td class="r n c-s" data-l="Подписчиков">{{ r.subs_shown }}</td>
-<td class="r n c-g {{ r.grow_class }}" data-l="Прирост за 90 дней">{{ r.grow_shown }}</td>
-<td class="r c-a" data-l="Рекламодателей">{% if r.adv %}<span class="n">{{ r.adv }}</span>{% if r.ret_shown %}<div class="sub">{{ r.ret_shown }}</div>{% endif %}{% else %}<span class="dim">не нашли</span>{% endif %}</td>
+<td class="r n c-g {{ r.grow_class }}">{{ r.grow_shown }}</td>
+<td class="r c-a" data-l="Рекламодателей">{% if r.adv %}<span class="n">{{ r.adv }}</span>{% if r.ret_shown %}<div class="sub" {{ t('ret') }}>{{ r.ret_shown }}</div>{% endif %}{% else %}<span class="dim" {{ t('none') }}>не нашли</span>{% endif %}</td>
 <td class="o">{{ order(r, place) }}</td></tr>
 {% endfor %}
 </tbody></table></div>
 {% endmacro %}
 
 {% macro tabbar(tabs, label='Площадки', dense=false, note='') %}
-<div class="tabs" role="navigation" aria-label="{{ label }}">{% for t in tabs %}<a class="tab" href="{{ t.url }}"{% if t.on %} aria-current="page"{% endif %}>{{ t.name }}{% if t.n is defined %} <span class="n">{{ t.n | num }}</span>{% endif %}</a>{% endfor %}
-{% if dense or note %}<div class="right"><span>{{ note }}</span>{% if dense %}<span class="dens"><button type="button" data-dense="0" aria-pressed="true">С описанием</button><button type="button" data-dense="1" aria-pressed="false">Плотно</button></span>{% endif %}</div>{% endif %}</div>
+<div class="pn tabp"><div class="tabs" role="navigation" aria-label="{{ label }}">{% for t in tabs %}{% if t.n is defined and not t.n and not t.on %}<span class="chip dim">{{ t.name }} <span class="n">0</span></span>{% else %}<a class="chip" href="{{ t.url }}"{% if t.on %} aria-current="page"{% endif %}>{{ t.name }}{% if t.n is defined %} <span class="n">{{ t.n | num }}</span>{% endif %}</a>{% endif %}{% endfor %}
+{% if dense or note %}<div class="right"><span>{{ note }}</span>{% if dense %}<span class="dens"><button type="button" data-dense="0" aria-pressed="true">С описанием</button><button type="button" data-dense="1" aria-pressed="false">Плотно</button></span>{% endif %}</div>{% endif %}</div></div>
 {% endmacro %}
 
-{% macro pager(page, pages, link, total=none, size=50) %}
-{% if pages > 1 %}<nav class="pager" aria-label="Страницы"><span>{% if total %}{{ ((page - 1) * size + 1) | num }}–{{ [page * size, total] | min | num }} из {{ total | num }}{% endif %}</span>
-{% if page > 1 %}<a class="bt quiet" href="{{ link(page - 1) }}" rel="prev">Назад</a>{% endif %}
+{% macro pager(page, pages, link, total=none, size=50, shown=0) %}
+{% if total %}<nav class="pager" aria-label="Страницы"><span>{% if pages < 2 %}Показаны все {{ total | num }}{% elif page == 1 and shown %}Показаны {{ shown }} {{ plural(shown, 'канал', 'канала', 'каналов') }} из {{ total | num }}{% else %}{{ ((page - 1) * size + 1) | num }}–{{ [page * size, total] | min | num }} из {{ total | num }}{% endif %}</span>
+{% if pages > 1 %}{% if page > 1 %}<a class="bt" href="{{ link(page - 1) }}" rel="prev">Назад</a>{% endif %}
 {% set ns = namespace(last=0) %}{% for n in [1, page - 1, page, page + 1, pages] | unique | sort if 1 <= n <= pages %}{% if n > ns.last + 1 %}<span class="dim">…</span>{% endif %}{% if n == page %}<b class="n" aria-current="page">{{ n | num }}</b>{% else %}<a class="n" href="{{ link(n) }}">{{ n | num }}</a>{% endif %}{% set ns.last = n %}{% endfor %}
-{% if page < pages %}<a class="bt quiet" href="{{ link(page + 1) }}" rel="next">Дальше</a>{% endif %}</nav>{% endif %}
+{% if page < pages %}<a class="bt" href="{{ link(page + 1) }}" rel="next">Дальше</a>{% endif %}{% endif %}</nav>{% endif %}
 {% endmacro %}
 
 {% macro picks(place) %}
-<div class="picks" data-picks="{{ place }}" hidden><b data-picked></b><button class="lk" type="button" data-act="clear">Снять выбор</button><span class="sum second" data-sum></span>
-<button class="bt quiet wide" type="button" data-act="csv">Скачать CSV</button><button class="bt" type="button" data-act="list">В мой список</button><button class="bt bk" type="button" data-act="compare">Сравнить</button></div>
+<div class="picks" data-picks="{{ place }}" hidden><b data-picked></b><button class="lk" type="button" data-act="clear">Снять выбор</button><span class="sum second"><span data-sum {{ t('sum') }}></span></span>
+<button class="bt wide" type="button" data-act="csv" {{ t('csv') }}>Скачать CSV</button><button class="bt" type="button" data-act="list">В мой список</button><button class="bt bk" type="button" data-act="compare">Сравнить</button></div>
 {% endmacro %}
 
 {% macro range(cond, key, unit='') %}{% set r = v2_ranges[key] %}
-<fieldset><legend>{{ r[2] }}</legend><div class="pair"><input class="in" name="{{ key }}_min" inputmode="decimal" placeholder="от" aria-label="{{ r[2] }}, от" value="{{ cond.q.ranges.get(key ~ '_min', '') | string | replace('.', ',') }}"><input class="in" name="{{ key }}_max" inputmode="decimal" placeholder="до" aria-label="{{ r[2] }}, до" value="{{ cond.q.ranges.get(key ~ '_max', '') | string | replace('.', ',') }}"></div></fieldset>
+<fieldset><legend class="lb">{{ r[2] }}</legend><div class="pair"><input class="in" name="{{ key }}_min" inputmode="decimal" placeholder="от" aria-label="{{ r[2] }}, от" value="{{ cond.q.ranges.get(key ~ '_min', '') | string | replace('.', ',') }}"><input class="in" name="{{ key }}_max" inputmode="decimal" placeholder="до" aria-label="{{ r[2] }}, до" value="{{ cond.q.ranges.get(key ~ '_max', '') | string | replace('.', ',') }}"></div></fieldset>
 {% endmacro %}
 
-{% macro conditions(cond) %}{% set q = cond.q %}
-<div class="cbtn"><button class="bt" type="button" data-open-cond>Условия{% if q.conditions %} <span class="mark n">{{ q.conditions }}</span>{% endif %}</button></div>
-<div class="cond"><form action="{{ cond.action }}" method="get" data-cond>
+{% macro conditions(cond, default_link='') %}{% set q = cond.q %}
+<div class="cbtn"><button class="bt" type="button" data-open-cond>Условия{% if q.conditions %} <span class="mark n">{{ q.conditions }}</span>{% endif %}</button>{% if cond.action != '/rankings' %}<select class="bt" data-sort aria-label="Порядок">{% for value, name in (('', 'Сначала с заказом'), ('views', 'Больше просмотров'), ('rate', 'Чаще видят пост'), ('subs', 'Больше подписчиков'), ('grow', 'Быстрее растут'), ('adv', 'Больше рекламодателей')) %}<option value="{{ value }}"{% if (q.sort or '') == value and not q.ascending %} selected{% endif %}>{{ name }}</option>{% endfor %}</select>{% endif %}</div>
+<div class="cond pn"><form action="{{ cond.action }}" method="get" data-cond>
 {% if q.platform %}<input type="hidden" name="platform" value="{{ q.platform }}">{% endif %}
 {% if q.sort %}<input type="hidden" name="sort" value="{{ q.sort }}">{% if q.ascending %}<input type="hidden" name="dir" value="asc">{% endif %}{% endif %}
 <input class="vh" type="checkbox" id="more" aria-label="Показать ещё условия"{% if q.more %} data-has{% endif %}>
 <div class="bar">
-<label class="f{% if q.city %} on{% endif %}"><span>Город</span><select name="city"><option value="">Любой</option>{% for c in cond.cities %}<option value="{{ c.slug }}"{% if c.slug == q.city %} selected{% endif %}>{{ c.name }}</option>{% endfor %}</select></label>
-<label class="f{% if q.topic %} on{% endif %}"><span>Тематика</span><select name="cat"><option value="">Любая</option>{% for t in cond.topics %}<option value="{{ t.slug }}"{% if t.slug == q.topic %} selected{% endif %}>{{ t.name }}</option>{% endfor %}{% if q.topic and q.topic not in cond.topics | map(attribute='slug') %}<option value="{{ q.topic }}" selected>{{ q.topic }}</option>{% endif %}</select></label>
+<label class="f{% if q.city %} on{% endif %}"><span class="lb">Город</span><select name="city"><option value="">Любой</option>{% for c in cond.cities %}<option value="{{ c.slug }}"{% if c.slug == q.city %} selected{% endif %}>{{ c.name }}</option>{% endfor %}</select></label>
+<label class="f{% if q.topic %} on{% endif %}"><span class="lb">Тематика</span><select name="cat"><option value="">Любая</option>{% for t in cond.topics %}<option value="{{ t.slug }}"{% if t.slug == q.topic %} selected{% endif %}>{{ t.name }}</option>{% endfor %}{% if q.topic and q.topic not in cond.topics | map(attribute='slug') %}<option value="{{ q.topic }}" selected>{{ q.topic }}</option>{% endif %}</select></label>
 {% set low, high = q.ranges.get('subs_min'), q.ranges.get('subs_max') %}
-<details class="dd"><summary class="f{% if low is not none or high is not none %} on{% endif %}"><span>Подписчики</span><b class="el">{% if low is none and high is none %}Любое число{% else %}{% if low is not none %}от {{ v2.short(low) }}{% endif %}{% if high is not none %} до {{ v2.short(high) }}{% endif %}{% endif %}</b></summary><div>{{ range(cond, 'subs') }}<button class="bt bk" style="margin-top:12px;width:100%" type="submit" data-show>Показать</button></div></details>
-<label class="f chk"><input class="ck" type="checkbox" name="order" value="1"{% if q.order %} checked{% endif %}><span>Можно заказать рекламу</span></label>
-<label class="f fm{% if q.more %} on{% endif %}" for="more"><span>Ещё условия</span><b>{% if q.more %}Задано: {{ q.more }}{% else %}Не заданы{% endif %}</b></label>
+<details class="dd"><summary class="f{% if low is not none or high is not none %} on{% endif %}"><span class="lb">Подписчики</span><b class="el">{% if low is none and high is none %}Любое число{% else %}{% if low is not none %}от {{ v2.short(low) }}{% endif %}{% if high is not none %} до {{ v2.short(high) }}{% endif %}{% endif %}</b></summary><div>{{ range(cond, 'subs') }}<button class="bt bk" style="margin-top:12px;width:100%" type="submit" data-show>Показать</button></div></details>
+<label class="chk"><input class="ck" type="checkbox" name="order" value="1"{% if q.order %} checked{% endif %}><span>Можно заказать рекламу</span></label>
+<label class="f fm{% if q.more %} on{% endif %}" for="more"><span class="lb">Ещё условия</span><b>{% if q.more %}Задано: {{ q.more }}{% else %}Не заданы{% endif %}</b></label>
 </div>
 <div class="more"><div class="grid">{{ range(cond, 'views') }}{{ range(cond, 'rate') }}{{ range(cond, 'grow') }}{{ range(cond, 'adv') }}
-{% if cond.products or q.product %}<div><label class="lab" for="product">Что уже рекламировали</label><input class="in" style="margin-top:5px" id="product" name="product" maxlength="60" placeholder="Например, корма" value="{{ q.product }}"><p class="note">заполнено не у всех каналов</p></div>{% endif %}
+{% if cond.products or q.product %}<div><label class="lb" for="product">Что уже рекламировали</label><input class="in" style="margin-top:6px" id="product" name="product" maxlength="60" placeholder="Например, корма" value="{{ q.product }}"><p class="note">заполнено не у всех каналов</p></div>{% endif %}
 <div><label class="ckl"><input class="ck" type="checkbox" name="ret" value="1"{% if q.returned %} checked{% endif %}>Рекламодатели возвращались</label><label class="ckl"><input class="ck" type="checkbox" name="adviews" value="1"{% if q.ad_views %} checked{% endif %}>Есть просмотры рекламы</label></div>
 </div></div>
-<div class="go"><button class="bt bk" type="submit" data-show>Показать</button>{% if q.conditions %}<a class="u" href="{{ cond.action if cond.action == '/rankings' else '/' ~ (q.platform or '') }}">Очистить</a>{% endif %}</div>
+<div class="go"><button class="bt bk" type="submit" data-show>Показать</button>{% if q.conditions %}<a class="u" href="{{ cond.action if cond.action == '/rankings' else '/' ~ (q.platform or '') }}">Сбросить условия</a>{% endif %}</div>
 </form></div>
 {% endmacro %}
 
@@ -85,5 +91,9 @@
 {% endmacro %}
 
 {% macro stats(s) %}
-<div class="nums"><div><b class="n">{{ v2.short(s.views) }}</b><span>просмотров обычно у поста</span></div><div><b class="n">{{ v2.share(s.with_ads) }}</b><span>каналов размещали рекламу за полгода</span></div><div><b class="n">{{ s.companies | num }}</b><span>компаний нашли по маркировке</span></div><div><b class="n">{{ v2.share(s.growing) }}</b><span>каналов растут за 28 дней</span></div></div>
+<div class="nums"><div><b class="n">{{ v2.short(s.views) }}</b><span class="dt" {{ t('median') }}>просмотров обычно у поста</span></div><div><b class="n">{{ s.companies | num }}</b><span class="dt" {{ t('found') }}>{{ plural(s.companies, 'рекламодатель', 'рекламодателя', 'рекламодателей') }} за полгода</span></div><div><b class="n">{{ v2.share(s.with_ads) }}</b><span class="dt" {{ t('with_ads') }}>каналов размещали рекламу за полгода</span></div><div><b class="n">{{ v2.share(s.growing) }}</b><span class="dt" {{ t('growing') }}>каналов выросли за 28 дней</span></div></div>
 {% endmacro %}
+
+{% macro path(trail) %}{% if trail %}<nav class="path" aria-label="Путь">{% for name, url in trail %}{% if url %}<a href="{{ url }}">{{ name }}</a>{% else %}<span>{{ name }}</span>{% endif %}{{ ' · ' if not loop.last }}{% endfor %}</nav>{% endif %}{% endmacro %}
+
+{% macro chiplinks(items) %}<div class="chips">{% for i in items %}<a class="chip" href="{{ i.url }}">{{ i.name }}{% if i.n is defined and i.n is not none %} <span class="n">{{ i.n | num }}</span>{% endif %}</a>{% endfor %}</div>{% endmacro %}

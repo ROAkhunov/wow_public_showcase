@@ -39,6 +39,7 @@ if str(ROOT) not in sys.path:
 import psycopg2  # noqa: E402
 
 from app import texts as tx  # noqa: E402
+from app.format import channel_name  # noqa: E402
 from app.search import normalize  # noqa: E402
 from app.v2.store import FORMAT, INDEXES, RANK_FROM, TABLES  # noqa: E402
 
@@ -52,13 +53,17 @@ POST_DAYS = 35
 #: просмотры рекламы показываем, только когда рекламных постов хватает.
 AD_POSTS_FROM = 3
 ADULT = "18"
+#: границы разбивки по размеру: до 10 тыс., до 100 тыс., больше.
+SIZES = (10_000, 100_000)
+#: близких тем на странице и сколько общих каналов для этого нужно.
+NEAR_TOPICS, NEAR_FROM = 4, 10
 COMPANY_INN = re.compile(r"\d{10}")
 
 log = logging.getLogger("front-build")
 
 CHANNELS = """
-    SELECT c.id, c.platform, c.username_lower, c.username, coalesce(nullif(btrim(c.display_name), ''), c.username),
-           c.avatar_file, c.blogger_id, c.wowblogger_slug, c.blogger_has_siblings, c.subscribers,
+    SELECT c.id, c.platform, c.username_lower, c.username, c.display_name,
+           c.avatar_file, c.blogger_id, c.wowblogger_slug, c.subscribers,
            c.views_organic, CASE WHEN c.ads_30d >= {ad_posts} THEN c.views_ad END, c.coverage_ratio,
            c.growth_90d, c.growth_28d, c.subs_delta_28d, c.adv_total, c.adv_returning,
            CASE WHEN c.is_local THEN c.city END, CASE WHEN c.is_local THEN c.city_slug END,
@@ -128,9 +133,13 @@ class Norms:
         for key in keys:
             g = self.groups.get(key)
             if g is None:
-                g = self.groups[key] = dict(channels=0, ads=0, **{f: array("d") for f in self.FIELDS})
+                g = self.groups[key] = dict(channels=0, ads=0, big=0, mid=0, small=0, audience=0,
+                                           **{f: array("d") for f in self.FIELDS})
             g["channels"] += 1
             g["ads"] += adv > 0
+            if subs is not None:
+                g["audience"] += subs
+                g["big" if subs >= SIZES[1] else "mid" if subs >= SIZES[0] else "small"] += 1
             if (subs or 0) >= RANK_FROM:
                 for f in self.FIELDS:
                     if values[f] is not None:
@@ -142,7 +151,8 @@ class Norms:
             ip = ips.get(key, (None, None))
             yield (*key, g["channels"], *(median(g[f]) if g[f] else None for f in self.FIELDS),
                    100 * sum(v > 0 for v in growth) / len(growth) if growth else None,
-                   100 * g["ads"] / g["channels"], companies.get(key, 0), *ip)
+                   100 * g["ads"] / g["channels"], companies.get(key, 0), *ip, g["big"], g["mid"], g["small"],
+                   g["audience"])
 
 
 def _tier(slug, adv: int) -> int:
@@ -152,14 +162,14 @@ def _tier(slug, adv: int) -> int:
 
 def fill_channels(out: sqlite3.Connection, rows, topics: dict[str, str]) -> tuple[int, int, Norms]:
     norms, count, known = Norms(), 0, 0
-    for (cid, platform, uname, username, name, avatar, blogger, slug, siblings, subs, views, views_ad,
+    for (cid, platform, uname, username, name, avatar, blogger, slug, subs, views, views_ad,
          rate, g90, g28, d28, adv, ret, city, city_slug, slugs, main, about, readers, geo, advertised) in rows:
         slugs = [s for s in slugs or [] if s in topics]
         topic = main if main in topics else slugs[0] if slugs else None
         adv, g28 = adv or 0, None if g28 is None else float(g28)
         out.execute(f"INSERT INTO ch VALUES ({','.join('?' * 26)})",
-                    (cid, platform, uname, username, " ".join(name.split()), avatar, blogger, slug or None,
-                     int(siblings), subs, views, views_ad, rate, g90, g28, d28, adv, ret or 0, city, city_slug,
+                    (cid, platform, uname, username, channel_name(name, username), avatar, blogger, slug or None,
+                     0, subs, views, views_ad, rate, g90, g28, d28, adv, ret or 0, city, city_slug,
                      topics.get(topic), topic, int(ADULT in slugs), int(bool(about)), _tier(slug, adv), None))
         if about:
             out.execute("INSERT INTO txt VALUES (?, ?, ?, ?, ?, ?)",
@@ -173,6 +183,33 @@ def fill_channels(out: sqlite3.Connection, rows, topics: dict[str, str]) -> tupl
         count += 1
         known += bool(slugs)
     return count, known, norms
+
+
+def fill_links(out: sqlite3.Connection, conn) -> int:
+    """«+ ещё» у площадки: тот же автор ведёт канал в другой соцсети. Связи наши
+    (`channel_near`), профиль WOWBLOGGER не источник (решение CEO 25.12.2026)."""
+    if "links" not in _columns(conn, "public.channel_near"):
+        return 0
+    platform = dict(out.execute("SELECT id, platform FROM ch"))
+    with conn.cursor() as cur:
+        cur.execute("SELECT channel_id, links FROM public.channel_near WHERE links <> '{}'")
+        found = [(cid,) for cid, links in cur.fetchall() if cid in platform
+                 and any(platform.get(i, platform[cid]) != platform[cid] for i in links)]
+    out.executemany("UPDATE ch SET siblings = 1 WHERE id = ?", found)
+    return len(found)
+
+
+def fill_near_topics(out: sqlite3.Connection) -> None:
+    """Близость тем: общие каналы, делённые на корень из произведения размеров.
+    Без поправки у каждой темы ближайшими были бы самые большие."""
+    size = {s: n for s, n in out.execute("SELECT slug, count(*) FROM cc GROUP BY slug") if n >= 20 and s != ADULT}
+    near: dict[str, list] = {}
+    for a, b, n in out.execute("SELECT a.slug, b.slug, count(*) FROM cc a JOIN cc b ON b.id = a.id "
+                               "AND b.slug <> a.slug GROUP BY a.slug, b.slug"):
+        if n >= NEAR_FROM and a in size and b in size:
+            near.setdefault(a, []).append((-n / (size[a] * size[b]) ** 0.5, b))
+    out.executemany("INSERT INTO topic_near VALUES (?, ?, ?)",
+                    ((a, i, b) for a, found in near.items() for i, (_, b) in enumerate(sorted(found)[:NEAR_TOPICS])))
 
 
 def fill_companies(out: sqlite3.Connection, conn, schema: str) -> None:
@@ -261,8 +298,9 @@ def fill_norms(out: sqlite3.Connection, conn, schema: str, norms: Norms) -> None
         for pf, topic, city, n, channels in cur.fetchall():
             kind, slug = ("topic", topic) if topic else ("city", city) if city else ("all", "")
             ips[(kind, slug, pf)] = (n, channels)
+    fill_near_topics(out)
     out.execute("DROP INDEX cc_id")
-    out.executemany("INSERT INTO norm VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", norms.rows(companies, ips))
+    out.executemany("INSERT INTO norm VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", norms.rows(companies, ips))
 
 
 def build(conn, schema: str, built_at, path: Path, collector: str | None = None) -> int:
@@ -298,6 +336,7 @@ def build(conn, schema: str, built_at, path: Path, collector: str | None = None)
         out.execute("CREATE UNIQUE INDEX temp.o_id ON o (id)")
         out.execute("UPDATE ch SET ord = (SELECT n FROM o WHERE o.id = ch.id)")
         log.info("Новый фронт: каналов %d", count)
+        log.info("Новый фронт: каналов с другими соцсетями %d", fill_links(out, conn))
         fill_companies(out, conn, schema)
         out.execute("DELETE FROM placement WHERE id NOT IN (SELECT id FROM ch)")
         if collector:

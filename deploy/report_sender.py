@@ -21,6 +21,9 @@ from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(ROOT / ".env")
+sys.path.insert(0, str(ROOT))
+
+from app.v2.feedback import WHY, WRONG  # noqa: E402
 
 NOTIFY = "/opt/scripts/notify.sh"
 BATCH = 20
@@ -52,6 +55,30 @@ def build_message(row: dict) -> str:
     return "\n".join(lines)
 
 
+FORMS = {"wrong": "Данные неверны", "service": "Отзыв о сервисе", "add": "Просят добавить канал",
+         "found": "Не нашли подходящий канал"}
+
+
+def feedback_message(row: dict) -> str:
+    """Отзыв из нового фронта. Контакта в тексте нет по той же причине, что и почты выше."""
+    lines = [f"<b>Fomobase: {FORMS.get(row['kind'], row['kind']).lower()}</b>"]
+    if row["platform"] and row["username_lower"]:
+        url = f"https://fomobase.ru/{row['platform']}/{row['username_lower']}"
+        lines.append(f'Канал: <a href="{html.escape(url)}">{html.escape(row["display_name"] or row["username_lower"])}</a>')
+    if row["fields"]:
+        names = {**WRONG, **WHY}
+        lines.append("Отметили: " + html.escape(", ".join(names.get(f, f) for f in row["fields"]).lower()))
+    if row["details"]:
+        # Сообщение в Телеграме не длиннее 4096 знаков; целиком текст лежит в базе.
+        text = row["details"]
+        lines.append("Текст: " + html.escape(text if len(text) <= 1500 else text[:1500] + "…"))
+    if row["own"]:
+        lines.append("Пишет владелец канала")
+    if row["contact"]:
+        lines.append(f"Контакт для ответа указан, лежит в базе: public.feedback, запись № {row['id']}")
+    return "\n".join(lines)
+
+
 def purge_expired(cur) -> int:
     """Удалить обращения старше срока хранения. Возвращает число удалённых.
 
@@ -71,6 +98,35 @@ def purge_expired(cur) -> int:
     return cur.rowcount
 
 
+def send(cur, table: str, row: dict, text: str) -> None:
+    result = subprocess.run([NOTIFY, "--tag", "showcase", text], capture_output=True, text=True, timeout=20)
+    if result.returncode == 0:
+        cur.execute(f"UPDATE public.{table} SET sent_at = now() WHERE id = %s", (row["id"],))
+        log.info("отправлено: %s id=%s", table, row["id"])
+        return
+    attempts = row["send_attempts"] + 1
+    cur.execute(f"UPDATE public.{table} SET send_attempts = %s WHERE id = %s", (attempts, row["id"]))
+    # Не проглатывать неудачу отправки: правило проекта — потеря
+    # и отказ это warning/error, а не debug.
+    log.error("не удалось отправить: %s id=%s (попытка %s): %s", table, row["id"], attempts,
+              (result.stderr or "").strip())
+
+
+def feedback(cur) -> None:
+    """Очередь отзывов. «Да» и «нет» только копятся: в чат идёт то, что требует ответа."""
+    cur.execute("SELECT to_regclass('public.feedback') AS t")
+    if not cur.fetchone()["t"]:
+        return
+    cur.execute("""
+        SELECT * FROM public.feedback
+        WHERE sent_at IS NULL AND (kind IN ('wrong', 'service', 'add') OR (kind = 'found' AND fields <> '{}'))
+        ORDER BY send_attempts, created_at LIMIT %s
+    """, (BATCH,))
+    for row in cur.fetchall():
+        send(cur, "feedback", row, feedback_message(row))
+    cur.execute("DELETE FROM public.feedback WHERE created_at < now() - INTERVAL '1 year'")
+
+
 def main() -> int:
     dsn = os.environ["SHOWCASE_DSN"]
     conn = psycopg2.connect(dsn, cursor_factory=psycopg2.extras.RealDictCursor)
@@ -84,26 +140,12 @@ def main() -> int:
             rows = cur.fetchall()
 
             for row in rows:
-                text = build_message(row)
-                result = subprocess.run(
-                    [NOTIFY, "--tag", "showcase", text],
-                    capture_output=True, text=True, timeout=20)
-                if result.returncode == 0:
-                    cur.execute("UPDATE public.data_report SET sent_at = now() WHERE id = %s",
-                               (row["id"],))
-                    log.info("отправлено обращение id=%s", row["id"])
-                else:
-                    attempts = row["send_attempts"] + 1
-                    cur.execute("UPDATE public.data_report SET send_attempts = %s WHERE id = %s",
-                               (attempts, row["id"]))
-                    # Не проглатывать неудачу отправки: правило проекта — потеря
-                    # и отказ это warning/error, а не debug.
-                    log.error("не удалось отправить обращение id=%s (попытка %s): %s",
-                             row["id"], attempts, (result.stderr or "").strip())
+                send(cur, "data_report", row, build_message(row))
 
             purged = purge_expired(cur)
             if purged:
                 log.info("удалено обращений старше года: %s", purged)
+            feedback(cur)
     finally:
         conn.close()
     return 0

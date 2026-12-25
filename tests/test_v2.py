@@ -33,6 +33,12 @@ def seed(layer):
     layer.city("kazan", "Казань", "Казани")
     layer.city_section("", "kazan", channels=30)
     layer.section("", NEWS, name="Новости и СМИ", channels=30)
+    layer.section("tg", NEWS, name="Новости и СМИ", channels=20)
+    layer.section("vk", NEWS, name="Новости и СМИ", channels=10)
+    layer.section("tg", "", channels=20)
+    layer.section("vk", "", channels=10)
+    layer.city_section("tg", "kazan", channels=20)
+    layer.city_section("vk", "kazan", channels=10)
     for i in range(1, 31):
         layer.channel(i, "tg" if i <= 20 else "vk", f"chan_{i}", display_name=f"Канал номер {i}",
                       subscribers=1000 * i, views_organic=100 * i, coverage_ratio=10.0, city="Казань", city_slug="kazan", is_local=True,
@@ -157,7 +163,7 @@ def test_post_text_is_escaped(web):
 def test_only_known_scripts(web):
     for url in PAGES:
         for attrs, body in re.findall(r"<script\b([^>]*)>(.*?)</script>", get(web, url).text, re.S):
-            assert ('data-script="v2-boot"' in attrs or "/assets/v2/" in attrs or "googletagmanager.com" in attrs
+            assert ('data-script="v2-boot"' in attrs or "application/ld+json" in attrs or "/assets/v2/" in attrs or "googletagmanager.com" in attrs
                     or "mc.yandex.ru/metrika" in body or "gtag('config'" in body), (url, attrs)
 
 
@@ -186,7 +192,7 @@ def test_conditions(web, query, count):
 
 def test_address_has_one_form(web):
     assert get(web, "/?platform=vk&subs_min=&city=").headers["location"] == "/vk"
-    r = get(web, "/?utm_source=x&sort=rate")
+    r = get(web, "/?junk=x&sort=rate")
     assert (r.status_code, r.headers["location"]) == (302, "/?sort=rate")
     assert get(web, "/?page=2").status_code == get(web, "/?page=0").status_code == 404
     assert get(web, "/TG/x").status_code == 404
@@ -274,7 +280,7 @@ def test_every_event_has_a_goal_and_back():
     for page in (ROOT / "app" / "templates" / "v2").glob("*.html"):
         sent |= set(re.findall(r'data-goal(?:-open)?="([a-z_]+)"', page.read_text("utf-8")))
     assert sent == set(goals.GOALS)
-    assert goals.missing([]) == goals.wanted() and len(goals.wanted()) == 19
+    assert goals.missing([]) == goals.wanted() and len(goals.wanted()) == 23
     assert goals.missing(goals.wanted()) == []
 
 
@@ -372,3 +378,378 @@ def test_own_links_and_similar_by_meaning_in_both_views(layer, make_client, tmp_
         assert tail.index("/tg/close_b") < tail.index("/tg/close_a") and "/tg/by_size" not in tail
         other = web.get("/tg/close_a", headers=headers).text      # расчёта нет: соседи по размеру
         assert "Тот же автор в других" not in other and "Похожие каналы" in other
+
+
+# ── итоговый дизайн, 26.12.2026 ──────────────────────────────────────────────
+
+def tag(text, pattern):
+    return html.unescape(re.search(pattern, text, re.S)[1])
+
+
+def title(text):
+    return tag(text, r"<title>(.*?)</title>")
+
+
+def canonical(text):
+    return tag(text, r'<link rel="canonical" href="https?://[^/"]+([^"]*)"')
+
+
+@pytest.fixture
+def opened(web, make_client, path):
+    """Новый вид основной: поисковик видит его, прежний закрыт."""
+    return make_client(front_file=str(path), noindex=False, front_open=True)
+
+
+def test_ad_marks_do_not_break_the_page(web):
+    """Рекламная ссылка открывает страницу сразу, а поисковику называет чистый адрес."""
+    for url, clean in (("/?utm_source=x&yclid=1", "/"), ("/tg?utm_campaign=y", "/tg"), ("/tg/chan_5?ysclid=q", "/tg/chan_5")):
+        r = get(web, url)
+        assert r.status_code == 200 and canonical(r.text) == clean, url
+
+
+def test_canonical_drops_conditions_and_keeps_pages(dsn, layer, make_client, path):
+    seed(layer)
+    assert builder.run(dsn, path, alert=pytest.fail)
+    web = make_client(front_file=str(path), page_size=10)
+    news = "/category/" + quote(NEWS)
+    assert canonical(get(web, "/?sort=rate").text) == "/"
+    assert canonical(get(web, news + "/tg?order=1").text) == news + "/tg"
+    assert canonical(get(web, "/tg?cat=" + quote(NEWS)).text) == news + "/tg"
+    second = get(web, news + "?page=2").text
+    assert canonical(second) == news + "?page=2"
+    assert "страница 2" in title(second) and "страница 2" in tag(second, r"<h1>(.*?)</h1>")
+    # Лидеры и текст только на первой странице.
+    assert "Быстрее всех растут" in get(web, news).text and "Реклама в каналах про новости и СМИ" in get(web, news).text
+    assert "Быстрее всех растут" not in second and "Реклама в каналах" not in second
+
+
+def test_collections_keep_title_and_h1_of_the_old_view(web):
+    for url in ("/tg", "/category/" + quote(NEWS), "/category/" + quote(NEWS) + "/vk", "/city/kazan", "/city/kazan/tg"):
+        old, new = web.get(url).text, get(web, url).text
+        clean = lambda t: " ".join(re.sub(r"<[^>]+>", "", t).split())
+        assert title(old) == title(new), url
+        assert clean(tag(old, r"<h1[^>]*>(.*?)</h1>")) == clean(tag(new, r"<h1[^>]*>(.*?)</h1>")), url
+
+
+def test_empty_result_is_404(web):
+    r = get(web, "/?subs_min=999999999")
+    assert r.status_code == 404 and "По этим условиям каналов нет" in r.text and "Знаете подходящий канал?" in r.text
+
+
+def test_index_is_closed_until_the_switch_and_then_flips(web, opened):
+    assert get(web, "/tg/chan_5").headers["x-robots-tag"] == "noindex, nofollow"
+    assert web.get("/sitemap-pages.xml").status_code == 404
+    news = "/category/" + quote(NEWS)
+    for url in ("/", "/tg", news, "/city/kazan", "/topics", "/rankings", "/podborki"):
+        r = get(opened, url)
+        assert "x-robots-tag" not in r.headers and 'name="robots"' not in r.text, url
+        assert opened.get(url).headers.get("x-robots-tag") == "noindex, nofollow", url
+    for url in ("/search?q=chan_5", "/compare", "/menu", "/nope"):
+        assert get(opened, url).headers["x-robots-tag"] == "noindex, follow", url
+    assert get(opened, "/list").headers["x-robots-tag"] == "noindex, nofollow"
+    # Реклама в двух каналах: странице компании рано в индекс.
+    assert get(opened, f"/advertisers/{FIRM}").headers["x-robots-tag"] == "noindex, follow"
+    assert "/topics</loc>" in opened.get("/sitemap-pages.xml").text
+    assert "/sitemap-pages.xml" in opened.get("/sitemap.xml").text
+    assert "/sitemap-pages.xml" not in web.get("/sitemap.xml").text
+    assert "fb_ui=1" in opened.get("/?ui=old", follow_redirects=False).headers["set-cookie"]
+
+
+def test_markup_for_robots(web):
+    import json
+    for url, kinds in (("/", {"CollectionPage", "Organization", "WebSite"}), ("/tg", {"CollectionPage", "BreadcrumbList"}),
+                       ("/tg/chan_5", {"BreadcrumbList", "ProfilePage"}), (f"/advertisers/{FIRM}", {"BreadcrumbList"})):
+        found = re.findall(r'<script type="application/ld\+json">(.*?)</script>', get(web, url).text, re.S)
+        assert {json.loads(x)["@type"] for x in found} == kinds, url
+
+
+@pytest.mark.parametrize("name, uname, pf, expected", [
+    ("Durov", "durov", "tg", "Durov: статистика Telegram-канала · Fomobase"),
+    ("Новости", "city_news", "tg", "Новости (@city_news): статистика Telegram-канала · Fomobase"),
+    ("🔥Собаки🔥", "club123", "vk", "Собаки: статистика группы ВКонтакте · Fomobase"),
+    ("MAX — быстрое и легкое приложение для общения и решения пов…", "west", "max", "@west: статистика канала в MAX · Fomobase"),
+    (None, "abc", "yt", "@abc: статистика YouTube-канала · Fomobase"),
+    ("Очень длинное имя канала, которое всё равно нужно показать целиком", "long", "tg",
+     "Очень длинное имя канала, которое всё равно нужно показать целиком: статистика Telegram-канала")])
+def test_channel_title(name, uname, pf, expected):
+    from app.format import channel_title
+    assert channel_title(name, uname, pf) == expected
+
+
+def test_both_views_share_the_channel_title(web):
+    assert title(web.get("/tg/chan_5").text) == title(get(web, "/tg/chan_5").text)
+
+
+def test_hints_stand_once_and_every_link_resolves(web):
+    for url in PAGES:
+        text = get(web, url).text
+        have = re.findall(r'id="t-([a-z0-9_]+)"', text)
+        used = set(re.findall(r'aria-describedby="t-([a-z0-9_]+)"', text))
+        assert len(have) == len(set(have)) and used <= set(have), (url, used - set(have))
+    assert "в среднем" not in "".join(view.TIPS.values())
+
+
+def test_peek(web):
+    r = get(web, "/api/peek/5")
+    assert "Новости города" in r.text and "Горожане" in r.text and "<html" not in r.text
+    assert r.headers["x-robots-tag"] == "noindex, nofollow"
+    assert get(web, "/api/peek/99999").status_code == 404
+
+
+def test_orderable_channels_link_as_sponsored(web):
+    rels = re.findall(r'<a class="(?:ord|cta)"[^>]*rel="([^"]+)"', get(web, "/").text + get(web, "/tg/chan_5").text)
+    assert rels and set(rels) == {"sponsored nofollow noopener"}
+
+
+# ── отзывы ───────────────────────────────────────────────────────────────────
+
+def saved(layer):
+    with layer.conn.cursor() as cur:
+        cur.execute("SELECT kind, platform, username_lower, page, fields, vote, details, contact, own, shown->>'subs', "
+                    "passport_on::text FROM public.feedback ORDER BY id")
+        return cur.fetchall()
+
+
+def post(web, quick=True, **data):
+    return web.post("/feedback", data=data, headers={**NEW, **({"Accept": "application/json"} if quick else {})},
+                    follow_redirects=False)
+
+
+def test_wrong_data_form_keeps_what_the_site_showed(web, layer):
+    r = post(web, kind="wrong", platform="tg", channel="chan_5", page="/tg/chan_5", field=["subs", "bogus"],
+             details="Подписчиков 6000", contact="a@example.org", own="1")
+    assert r.json() == {"ok": True}
+    assert saved(layer) == [("wrong", "tg", "chan_5", "/tg/chan_5", ["subs"], None, "Подписчиков 6000",
+                             "a@example.org", True, "5000", "2026-12-05")]
+
+
+def test_forms_work_without_scripts(web, layer):
+    r = post(web, quick=False, kind="add", details="t.me/example", page="/search?q=x")
+    assert r.status_code == 303 and r.headers["location"].startswith("/feedback/thanks?")
+    page = get(web, r.headers["location"]).text
+    assert "Спасибо" in page and 'href="/search?q=x"' in page
+    assert 'href="/"' in get(web, "/feedback/thanks?back=//evil.example").text
+    assert "evil.example" not in get(web, "/feedback/thanks?back=//evil.example").text
+
+
+def test_feedback_rejects_noise(web, layer):
+    assert post(web, kind="wrong", platform="tg", channel="chan_5").status_code == 422
+    assert post(web, kind="passport").status_code == 422
+    assert post(web, kind="other", details="x").status_code == 404
+    # Приманка: ответ как человеку, а записи нет.
+    assert post(web, kind="service", details="spam", hp_topic="x").json() == {"ok": True}
+    assert saved(layer) == []
+    post(web, kind="found", vote="no", field=["few", "subs"], page="//evil.example")
+    post(web, kind="service", details="я" * 5000, contact="x" * 900)
+    first, second = saved(layer)
+    assert first[3] is None and first[4] == ["few"] and first[5] is False
+    assert len(second[6]) == 3000 and len(second[7]) == 200
+
+
+def test_feedback_is_new_view_only(web):
+    assert web.post("/feedback", data={"kind": "service", "details": "x"}).status_code in (404, 405)
+
+
+def test_notice_has_no_contact(dsn, layer, web, monkeypatch):
+    post(web, kind="wrong", platform="tg", channel="chan_5", details="<b>не то</b>", contact="secret@example.org")
+    post(web, kind="passport", platform="tg", channel="chan_5", vote="yes")
+    spec = importlib.util.spec_from_file_location("report_sender", ROOT / "deploy" / "report_sender.py")
+    sender = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sender)
+    sent = []
+    monkeypatch.setattr(sender.subprocess, "run", lambda args, **_: sent.append(args[-1]) or type("R", (), {"returncode": 0}))
+    monkeypatch.setenv("SHOWCASE_DSN", dsn)
+    assert sender.main() == 0 and sender.main() == 0
+    assert len(sent) == 1 and "secret@example.org" not in sent[0]
+    assert "&lt;b&gt;не то" in sent[0] and "/tg/chan_5" in sent[0] and "Контакт для ответа указан" in sent[0]
+
+
+def test_near_topics_and_sizes(dsn, layer, make_client, path):
+    seed(layer)
+    for i in range(1, 26):
+        layer.category(i, "Бизнес", "бизнес")
+    layer.section("", "бизнес", name="Бизнес", channels=25)
+    layer.go_live()
+    assert builder.run(dsn, path, alert=pytest.fail)
+    text = get(make_client(front_file=str(path)), "/category/" + quote(NEWS)).text
+    assert "Близкие темы" in text and view.topic_url("бизнес") in text
+    assert "По размеру" in text and "subs_min=10000&amp;subs_max=99999" in text
+
+
+# ── ИИ-поисковики и заказ с первого экрана ───────────────────────────────────
+
+def ld(text, kind):
+    import json
+    found = [json.loads(x) for x in re.findall(r'<script type="application/ld\+json">(.*?)</script>', text, re.S)]
+    return next(x for x in found if x["@type"] == kind)
+
+
+def visible(text):
+    """Текст исходного HTML без скриптов: то, что прочитает робот."""
+    return " ".join(html.unescape(re.sub(r"<[^>]+>", " ", re.sub(r"<script\b.*?</script>", "", text, flags=re.S))).split())
+
+
+def test_llms_txt_is_plain_text_in_both_views(web):
+    for headers in ({}, NEW):
+        r = web.get("/llms.txt", headers=headers)
+        assert r.status_code == 200 and r.headers["content-type"] == "text/plain; charset=utf-8"
+        assert r.text.startswith("# Fomobase\n\n> ") and "Telegram, ВКонтакте, YouTube и MAX" in r.text
+        for part in ("/tg)", "/vk)", "/podborki)", "/category/" + quote(NEWS), "/city/kazan", "/tg/<slug>", "/vk/<slug>",
+                     "/yt/<slug>", "/max/<slug>", "/category/<slug>", "/city/<slug>", "/sitemap.xml)"):
+            assert part in r.text, part
+
+
+def test_llms_txt_has_no_dead_links(web, opened):
+    """До включения нового вида его разделов в файле нет: прежний отвечает на них 404."""
+    for client, headers in ((web, {}), (opened, NEW)):
+        text = client.get("/llms.txt", headers=headers).text
+        paths = [re.sub(r"^https?://[^/]+", "", u) for u in re.findall(r"\]\(([^)]+)\)", text)]
+        assert len(paths) == len(set(paths)) > 6
+        for path_ in paths:
+            assert client.get(path_, headers=headers).status_code == 200, path_
+    assert "/rankings" not in web.get("/llms.txt").text and "/rankings" in opened.get("/llms.txt").text
+
+
+def test_channel_has_profile_markup(web):
+    page = ld(get(web, "/tg/chan_5").text, "ProfilePage")
+    who = page["mainEntity"]
+    assert page["dateModified"] == NOW.date().isoformat()
+    assert who["name"] == "Канал номер 5" and who["url"].endswith("/tg/chan_5") and page["url"] == who["url"]
+    assert who["description"] == "Новости города"
+    assert len(who["sameAs"]) == 1 and who["sameAs"][0].startswith("https://t.me/")
+    counter = who["interactionStatistic"]
+    assert counter["interactionType"].endswith("/FollowAction") and counter["userInteractionCount"] == 5000
+
+
+def test_profile_markup_survives_hostile_and_long_names(layer, make_client, path, dsn):
+    long = "Очень длинное название канала про всё на свете " * 4 + "конец"
+    layer.channel(1, "tg", "evil", display_name='Кавычка " </script><script>alert(1)</script>', subscribers=None)
+    layer.channel(2, "vk", "long", display_name=long, subscribers=0)
+    layer.go_live()
+    assert builder.run(dsn, path, alert=pytest.fail)
+    web = make_client(front_file=str(path))
+    text = get(web, "/tg/evil").text
+    assert "<script>alert(1)" not in text
+    who = ld(text, "ProfilePage")["mainEntity"]
+    assert "alert(1)" in who["name"] and "interactionStatistic" not in who
+    who = ld(get(web, "/vk/long").text, "ProfilePage")["mainEntity"]
+    assert who["name"] == long and "…" not in who["name"]
+    assert who["interactionStatistic"]["userInteractionCount"] == 0
+
+
+def test_channel_facts_are_in_the_html(web):
+    text = visible(get(web, "/tg/chan_5").text)
+    facts = text[text.index("Канал в цифрах"):text.index("Реклама в канале")].replace("\u00a0", " ")
+    for line in ("Площадка Telegram", "Тема Новости и СМИ", "Город Казань", "Подписчики 5 000", "Обычный охват поста 500",
+                 "ERR, охват к подписчикам 10,0%", "Рекламных постов за полгода", "Рекламодателей за полгода 3",
+                 f"Данные обновлены {view.full_day(NOW)}"):
+        assert line in facts, line
+    assert str(NOW.year) in facts
+    # Чего не нашли, то не ноль.
+    assert "Рекламных постов за полгода не нашли" in visible(get(web, "/tg/chan_9").text)
+
+
+def test_facts_skip_what_is_unknown(layer, make_client, path, dsn):
+    layer.channel(1, "max", "quiet", views_organic=None, coverage_ratio=None, subscribers=700)
+    layer.go_live()
+    assert builder.run(dsn, path, alert=pytest.fail)
+    text = visible(get(make_client(front_file=str(path)), "/max/quiet").text)
+    facts = text[text.index("Канал в цифрах"):text.index("Реклама в канале")]
+    assert "Подписчики 700" in facts and "None" not in text
+    assert not any(w in facts for w in ("охват", "ERR", "Тема", "Город"))
+
+
+@pytest.mark.parametrize("url, count, audience, leaders", [
+    ("/category/" + quote(NEWS), "30 каналов про новости и СМИ", "465 тыс. подписчиков", ["/vk/chan_30", "/vk/chan_29", "/vk/chan_28"]),
+    ("/category/" + quote(NEWS) + "/tg", "20 каналов про новости и СМИ в Telegram", "210 тыс. подписчиков", ["/tg/chan_20", "/tg/chan_19", "/tg/chan_18"]),
+    ("/city/kazan", "30 каналов Казани", "465 тыс. подписчиков", ["/vk/chan_30", "/vk/chan_29", "/vk/chan_28"])])
+def test_collection_summary(web, url, count, audience, leaders):
+    page = get(web, url).text
+    summary = next(p for p in re.findall(r"<p[^>]*>.*?</p>", page, re.S) if "Самые крупные" in p)
+    said = visible(summary).replace("\u00a0", " ")
+    assert f"В базе {count}" in said and audience in said and "Обычный пост набирает" in said
+    assert f"Данные на {view.full_day(NOW)}" in said
+    assert re.findall(r'href="(/(?:tg|vk|max|yt)/[^"]+)"', summary) == leaders
+    # Абзац стоит до таблицы, а не под полусотней строк.
+    assert page.index("Самые крупные") < page.index('<table class="t"')
+
+
+def test_order_button_is_on_the_first_screen_and_counted(web):
+    text = get(web, "/tg/chan_5").text
+    button = re.search(r'<a class="cta"[^>]*>', text)
+    assert "Заказать рекламу" in text and 'data-goal="order_click"' in button[0]
+    assert text.index("<h1") < button.start() < text.index("Кто читает") < text.index("Канал в цифрах")
+    # Заказать нельзя — кнопки нет, а не мёртвая ссылка.
+    assert 'class="cta"' not in get(web, "/tg/chan_6").text
+    js = (ROOT / "design-system" / "v2" / "analytics.js").read_text("utf-8")
+    assert "'reachGoal', name" in js and "gtag('event', name" in js
+
+
+def test_similar_channels_and_ways_on(web):
+    text = get(web, "/tg/chan_5").text
+    block = text[text.index("Похожие каналы"):text.index("Рекламодатели и размещения")]
+    links = re.findall(r'<h3 class="el"><a href="([^"]+)"', block)
+    assert 3 <= len(links) <= 6 and "/tg/chan_5" not in links
+    for url in links:
+        assert get(web, url).status_code == 200, url
+    assert view.topic_url(NEWS, "tg") in block and view.city_url("kazan", "tg") in block
+
+
+# ── переезды, вкладки, выводы ────────────────────────────────────────────────
+
+def test_redirects_keep_campaign_marks(web):
+    """Без меток Метрика не увидит, что человек пришёл из ChatGPT."""
+    for url, target in (("/tg/Chan_5?utm_source=chatgpt.com", "/tg/chan_5?utm_source=chatgpt.com"),
+                        ("/?platform=tg&utm_source=x&yclid=1", "/tg?utm_source=x&yclid=1"),
+                        ("/tg?subs_min=2000&junk=1&utm_source=x", "/tg?subs_min=2000&utm_source=x"),
+                        ("/tg/Chan_5", "/tg/chan_5")):
+        r = web.get(url, headers=NEW, follow_redirects=False)
+        assert r.status_code == 302 and r.headers["location"] == target, url
+    # Чистый адрес с меткой никуда не переезжает, canonical у него без метки.
+    r = web.get("/tg/chan_5?utm_source=chatgpt.com", headers=NEW, follow_redirects=False)
+    assert r.status_code == 200 and re.search(r'rel="canonical" href="[^"?]+/tg/chan_5"', r.text)
+
+
+def test_empty_platform_tab_is_not_a_link(web):
+    text = get(web, "/city/kazan").text
+    bar = text[text.index('<div class="tabs"'):text.index('<table class="t"')]
+    assert "YouTube" in bar and 'href="/city/kazan/yt"' not in bar and 'href="/city/kazan/vk"' in bar
+
+
+def test_adult_topic_as_condition_is_closed(opened):
+    assert "noindex" in get(opened, "/tg?cat=" + quote("18")).text
+
+
+def test_old_view_link_from_thanks_page_works(web):
+    text = get(web, "/feedback/thanks").text
+    assert 'href="/?ui=old"' in text and "/feedback/thanks?ui=old" not in text
+
+
+def test_flat_growth_is_not_called_fast_or_slow():
+    assert view._growth_verdict(0.0, 0.8) == view._growth_verdict(0.01, -0.8) == "почти не меняется"
+    flat = dict(platform="max", views=None, rate=None, views_ad=None, subs=700, g90=2.0, subs_delta_90d=0)
+    assert "на 0" not in str(view.headline(flat, None))
+    seen = dict(platform="tg", views=1232, rate=None, views_ad=None, subs=None, g90=None, subs_delta_90d=None)
+    assert "1 232 человека" in view.headline(seen, None)["text"].replace("\u00a0", " ")
+
+
+def test_changed_mind_is_not_a_complaint():
+    from starlette.datastructures import FormData
+
+    from app.v2 import feedback as fbk
+    reasons = list(fbk.FIELDS["found"])[:1]
+    pairs = [("field", reasons[0])]
+    assert fbk.parse(FormData(pairs + [("vote", "yes")]), "found").fields == []
+    assert fbk.parse(FormData(pairs + [("vote", "no")]), "found").fields == reasons
+
+
+def test_feedback_survives_missing_numbers(web, layer, monkeypatch):
+    """Цифры канала не прочитались — отзыв всё равно записан."""
+    from app.db import ShowcaseBusy
+
+    def busy(*a, **k):
+        raise ShowcaseBusy("занято")
+    monkeypatch.setattr(type(web.app.state.db), "passports", busy)
+    r = web.post("/feedback", headers=NEW, follow_redirects=False,
+                 data=dict(kind="wrong", platform="tg", channel="chan_5", field=["subs"], details="Не те цифры", page="/tg/chan_5"))
+    assert r.status_code == 303

@@ -35,6 +35,8 @@ from app.links import wow_url
 from app.query import (FLAGS, RANGES, SEARCH_SORT_NAMES, SEARCH_URL, SORT_NAMES, SORTS,
                        Filters, SearchQuery, parse, parse_search)
 from app.settings import PLATFORM_CODES, PLATFORM_NAMES, PLATFORMS, Settings, from_env
+from app.llms import llms_text
+from app.topics import CITY_HEADINGS, city_heading
 from app.v2.app import UiSwitch, create_front
 from app.sitemap import (ADULT_CATEGORY, CITY_PLATFORMS, HUB_URL, MIN_LANDING_CHANNELS,
                          build_section_map, category_url, channel_path, city_pages,
@@ -73,11 +75,7 @@ BUSY_RETRY_AFTER = 30
 #: равенстве на `/city/<slug>`. YT здесь нет: на дампе 24.09 у него не больше
 #: семи местных каналов на город, до порога не дотягивает ни один. Строка под
 #: заголовком и описание с T-160.1 собираются в `texts.city_pair_texts`.
-CITY_TEXTS = {
-    "tg": "Telegram-каналы {}",
-    "vk": "Группы ВКонтакте {}",
-    "max": "Каналы MAX {}",
-}
+CITY_TEXTS = CITY_HEADINGS
 
 
 # Площадки городских страниц (`CITY_PLATFORMS`) живут в `app.sitemap`: по ним
@@ -98,7 +96,7 @@ HUB_PINNED = 8
 
 
 def city_title(platform: str, name_gen: str) -> str:
-    return CITY_TEXTS[platform].format(name_gen)
+    return city_heading(platform, name_gen)
 
 
 #: звено крошек короче стольких букв Яндекс из цепочки выбрасывает (T-160.1).
@@ -797,9 +795,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     f"Disallow: /report\nDisallow: /report/thanks\n"
                     f"Disallow: {SEARCH_URL}\n"
                     f"Disallow: /privacy\n"
-                    f"Clean-param: {clean}\n\n"
+                    f"Clean-param: {clean}\n"
+                    # Хвосты рекламных ссылок: страница та же самая.
+                    "Clean-param: utm_source&utm_medium&utm_campaign&utm_content&utm_term&yclid&ysclid&gclid&fbclid\n\n"
                     f"Sitemap: {settings.site_origin}/sitemap.xml\n")
         return PlainTextResponse(body)
+
+    @app.get("/llms.txt", response_class=PlainTextResponse)
+    def llms(request: Request):
+        """Описание сайта для ИИ-поисковиков. Списки живые, ссылки — только на адреса из карты сайта."""
+        build = app.state.db.build()
+        entries = section_map(build)["entries"]
+        return PlainTextResponse(llms_text(settings.site_origin, entries, build, settings.front_open))
 
     def sitemap_chunks() -> int:
         return pages_in(app.state.db.channels_total(), settings.sitemap_chunk)
@@ -812,7 +819,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         state = app.state.db.index_state()
         files = group_files(state) if state.active else range(1, sitemap_chunks() + 1)
         xml = app.state.templates.get_template("sitemap_index.xml").render(
-            files=files, origin=settings.site_origin)
+            files=files, origin=settings.site_origin, front=settings.front_open)
         return Response(xml, media_type="application/xml")
 
     # Разделы отдельным файлом карты, а не в общей нумерации: карточек 143
@@ -1181,8 +1188,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                           built_at=row["built_at"],
                           similar=close or app.state.db.similar(row, limit=SIMILAR_LIMIT),
                           elsewhere=app.state.db.channels_by_ids(near["links"]),
-                          page_title=fmt.channel_title(name, row["username"],
-                                                       PLATFORM_NAMES[platform]),
+                          page_title=fmt.channel_title(row["display_name"], row["username"], platform),
                           ld=jsonld.breadcrumbs(settings.site_origin, [
                               ("Каталог", "/"),
                               (PLATFORM_NAMES[platform], f"/{platform}"),
@@ -1214,5 +1220,5 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Новый фронт — отдельное приложение; переключатель стоит снаружи и отдаёт
     # ему только посетителей с заголовком nginx (app/v2/app.py).
     app.state.front = create_front(app, settings)
-    app.add_middleware(UiSwitch, front=app.state.front)
+    app.add_middleware(UiSwitch, front=app.state.front, opened=settings.front_open)
     return app

@@ -1,8 +1,8 @@
 {% extends "v2/base.html" %}{% import "v2/_macros.html" as m with context %}
-{% block title %}Рейтинги каналов — Fomobase{% endblock %}
+{% block title %}Рейтинг каналов: кто растёт, кого читают, у кого покупают рекламу{% endblock %}
 {% block body %}
-<header class="ph"><div><h1>Рейтинги</h1><p>Первые десять каналов от 1 000 подписчиков. Условия действуют на все четыре рейтинга.</p></div></header>
+<header class="ph"><div><h1>Рейтинги каналов</h1><p>Первые десять каналов от 1 000 подписчиков. Условия действуют на все четыре рейтинга.</p></div></header>
 {{ m.conditions(cond) }}{{ m.tabbar(tabs) }}
-<section class="sec" style="border-top:0"><div class="cols" style="row-gap:32px">{% for b in blocks %}<div><h2>{{ b.title }}</h2><p class="second" style="margin-bottom:6px">{{ b.note }}</p>{% if b.rows %}{{ m.ranklist(b.rows, settings.avatar_base) }}{% else %}<p class="dim">По этим условиям никого не нашли</p>{% endif %}</div>{% endfor %}</div>
-<p class="note" style="margin-top:20px;max-width:820px">В рейтинги не попадают каналы 18+, каналы без определённой темы и рекламы, а также резкие скачки больше чем вчетверо за месяц: обычно это смена канала под тем же адресом.</p></section>
+<div class="cols" style="gap:12px;align-items:stretch">{% for b in blocks %}<section class="pn sec"><h2>{{ b.title }}</h2><p class="second" style="margin-bottom:6px">{{ b.note }}</p>{% if b.rows %}{{ m.ranklist(b.rows, settings.avatar_base) }}{% else %}<p class="dim">По этим условиям никого не нашли</p>{% endif %}</section>{% endfor %}</div>
+<p class="note" style="max-width:820px">В рейтинги не попадают каналы 18+, каналы без определённой темы и рекламы, а также резкие скачки больше чем вчетверо за месяц: обычно это смена канала под тем же адресом.</p>
 {% endblock %}

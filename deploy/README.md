@@ -297,7 +297,8 @@ cp deploy/nginx-fomobase-v2.conf /etc/nginx/conf.d/fomobase-v2.conf             
 
 - `fomobase-cache.conf`: `map $fomobase_filtered $fomobase_limit_key` → `map "$fb_ui$fomobase_filtered" $fomobase_limit_key`;
   в `$fomobase_cache_control` строка `"~^200:/assets/v2/v2\.(css|js)$" "";` и такая же для `analytics.js` (срок ставит приложение);
-- сайт, все четыре `location` с `proxy_pass`: `proxy_set_header X-Fomobase-UI $fb_ui;`
+- сайт, `location /feedback` из `nginx-fomobase.ru.conf` (таблица отзывов: миграция `2026-12-26_feedback.sql`, применить до кода);
+- сайт, все пять `location` с `proxy_pass`: `proxy_set_header X-Fomobase-UI $fb_ui;`
 - `/search`, `/search/suggest`, `/`: `proxy_cache_key "$fb_key$host$request_uri";`
 - `/`: `proxy_cache $fb_zone;`, `proxy_no_cache $fb_skip;`, `proxy_cache_bypass $fb_skip;`, `limit_req zone=fomobase_v2_filters burst=30 nodelay;`
 
@@ -305,5 +306,12 @@ cp deploy/nginx-fomobase-v2.conf /etc/nginx/conf.d/fomobase-v2.conf             
 каналов — остаётся прежний файл и уходит алерт. Лог — `journalctl -u wow-showcase-front`, руками —
 `deploy/front_build.py --force`. Прогрева у нового вида нет, страницы живут в кэше час, с условиями — 10 минут.
 
-Цели Метрики создаёт `deploy/metrika_goals.py` по временному токену с правами `metrika:read` и `metrika:write` (спрашивает при запуске, на диск не класть); повторный запуск дублей не делает. Созданы 25.12.2026: 18 событий и составная.
+Поменялся `FORMAT` в `app/v2/store.py` — после выкладки сразу `systemctl start wow-showcase-front.service`: до пересборки новый
+вид отвечает 503. Отзывы (`public.feedback`, миграция `2026-12-26_feedback.sql`) шлёт в чат тот же `report_sender.py`.
+
+Включить новый вид для всех: в `.env` `SHOWCASE_FRONT_OPEN=1`, в `fomobase-v2.conf` в map `$fb_ui` строки `default "2";` и
+`"1" "";`, `nginx -t`, перезапуск сервиса, reload nginx и сразу очистить
+кэш: зону `fomobase-v2` целиком (в ней ответы с `noindex`) и `/robots.txt`, `/sitemap*.xml`, `/llms.txt` в основной. Откат — те же две правки обратно.
+
+Цели Метрики создаёт `deploy/metrika_goals.py` по временному токену с правами `metrika:read` и `metrika:write` (спрашивает при запуске, на диск не класть); повторный запуск дублей не делает. Созданы 25.12.2026: 18 событий и составная; `feedback_open`, `feedback_sent`, `peek_open`, `passport_vote` ждут следующего запуска.
 Паспорта приходят в формате 2: ещё `advertised`, `avoid` и `public.company_kind`; формат 1 тоже принимается.

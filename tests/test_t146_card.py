@@ -613,7 +613,7 @@ def test_privacy_says_returns_are_published(layer, client):
 
     body = client.get("/privacy").text
     assert "сколько раз рекламодатель возвращался в канал" in body
-    assert "Редакция от 25 декабря 2026 года" in body
+    assert "Редакция от 26 декабря 2026 года" in body
 
 
 # ── дамп без новых колонок и таблиц ──────────────────────────────────────────
