@@ -306,8 +306,12 @@ def test_old_view_link_never_leaves_the_site(web):
 
 
 def test_report_link_keeps_the_channel(web):
-    link = html.unescape(re.search(r'href="(/report\?platform=[^"]+)"', get(web, "/tg/chan_5").text)[1])
-    assert "chan_5" in get(web, link).text
+    page = get(web, "/tg/chan_5").text
+    links = [html.unescape(u) for u in re.findall(r'href="(/report[^"]*)"', page)]
+    # Под кнопкой заказа и в подвале, обе с каналом.
+    assert len(links) == 2 and len(set(links)) == 1
+    assert page.index("Нашли неточность?") < page.index('class="links"')
+    assert "chan_5" in get(web, links[0]).text
 
 
 def test_empty_page_names_fields_like_the_filter_event(web):
