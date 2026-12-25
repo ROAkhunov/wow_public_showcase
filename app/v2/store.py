@@ -279,7 +279,7 @@ class Store:
         """Компании и число каналов, где нашли их рекламу, при заданных условиях."""
         parts, args = [], []
         if name:
-            if name.isdigit():
+            if name.isdigit() and len(name) == 10:
                 parts.append("k.inn = ?")
                 args.append(name)
             else:

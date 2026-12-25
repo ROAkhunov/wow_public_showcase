@@ -2,9 +2,9 @@
 {% block title %}{{ name }}: реклама и просмотры канала {{ in_platform }} — Fomobase{% endblock %}
 {% block description %}{{ name }} {{ in_platform }}: {{ v2.short(c.subs) }} подписчиков, просмотры, прирост и рекламодатели канала.{% endblock %}
 {% block body_class %}chan{% endblock %}
-{% block report_url %}/report?platform={{ c.platform }}&amp;username_lower={{ c.uname | urlencode }}{% endblock %}
+{% block report_url %}/report?platform={{ c.platform }}&amp;channel={{ c.uname | urlencode }}{% endblock %}
 {% block body %}
-<header><p class="path"><a href="/{{ c.platform }}">{{ platform_name }}</a>{% if theme %} / <a href="{{ v2.topic_url(theme.slug, c.platform) }}">{{ theme.name }}</a>{% endif %}{% if c.city %} / <a href="{{ v2.city_url(c.city_slug) }}">{{ c.city }}</a>{% endif %}</p>
+<header><p class="path"><a href="/{{ c.platform }}">{{ platform_name }}</a>{% if theme %} / <a href="{{ v2.topic_url(theme.slug, c.platform) }}">{{ theme.name }}</a>{% endif %}{% if c.city %} / {% if c.city_slug %}<a href="{{ v2.city_url(c.city_slug) }}">{{ c.city }}</a>{% else %}{{ c.city }}{% endif %}{% endif %}</p>
 <div class="hd">{{ m.ava(c, 's112', settings.avatar_base) }}<div><h1>{{ name }} <small>@{{ c.username }}</small></h1>
 <p class="lead"><b class="n">{{ v2.short(c.subs) }}</b> {{ v2.plural_short(c.subs) }}{% if rank %}, <a class="u" href="{{ rank.url }}">{{ rank.n }}-е место из {{ rank.total }} по подписчикам в теме «{{ theme.name }}» {{ in_platform }}</a>{% endif %}. Последний пост {{ last_post }}.</p>
 {% if text %}<p style="margin-top:6px;max-width:760px">{{ text }}</p>{% endif %}

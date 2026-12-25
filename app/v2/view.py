@@ -270,8 +270,8 @@ def market(c: dict, topic: dict | None, in_topic: dict, in_platform: dict) -> di
         add("Просмотров у обычного поста", short(c["views"]), short(in_topic.get("views")),
             short(in_platform.get("views")), *_versus(c["views"], base.get("views"), tail=where))
         if c["views_ad"]:
-            k = c["views"] / c["views_ad"] if c["views_ad"] else 0
-            verdict = ("почти как у обычного поста" if 0.87 <= k <= 1.15 else
+            k = c["views"] / c["views_ad"] or None
+            verdict = ("" if k is None else "почти как у обычного поста" if 0.87 <= k <= 1.15 else
                        f"{times(k) if k >= 1.45 else 'немного'} меньше, чем у обычного поста" if k > 1 else
                        f"{times(1 / k) if 1 / k >= 1.45 else 'немного'} больше, чем у обычного поста")
             add("Просмотров у рекламного поста", "≈" + about(c["views_ad"]),
@@ -305,7 +305,7 @@ def headline(c: dict, usual: float | None) -> dict:
                     mark=f"на {short(abs(n))} за 90 дней")
     seen = (f"Обычный пост видят {percent(c['rate'])} подписчиков" if c["rate"] and c["rate"] <= 100 else
             "Посты видят и неподписчики" if c["rate"] else f"Обычный пост видят {short(c['views'])} человек")
-    if c["views_ad"]:
+    if c["views"] and c["views_ad"]:
         k = c["views"] / c["views_ad"]
         if 0.87 <= k <= 1.15:
             return dict(text=f"{seen}, рекламный собирает", mark="почти столько же")

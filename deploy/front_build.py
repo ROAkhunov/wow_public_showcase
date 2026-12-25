@@ -71,7 +71,8 @@ CHANNELS = """
     {join}
 """
 POSTS = """
-    SELECT p.social_account_id, p.platform_post_id, p.url, nullif(p.views, 0), p.posted_at, a.inn
+    SELECT p.social_account_id, p.platform_post_id, p.url,
+           CASE WHEN p.source IS DISTINCT FROM 'mxstat' THEN nullif(p.views, 0) END, p.posted_at, a.inn
     FROM post_advertisers pa
     JOIN posts p ON p.id = pa.post_id
     JOIN advertisers a ON a.id = pa.advertiser_id

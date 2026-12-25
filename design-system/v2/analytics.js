@@ -32,5 +32,5 @@
   if (location.pathname === '/search' && /[?&]q=[^&]/.test(location.search)) {
     goal('search_submit', { found: document.querySelector('.t') ? 'yes' : 'no' });
   }
-  if (location.pathname === '/report' && !document.querySelector('form[action="/report"]') && document.querySelector('.panel')) goal('report_sent');
+  if (location.pathname === '/report/thanks') goal('report_sent');
 })();

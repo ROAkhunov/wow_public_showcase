@@ -3,6 +3,7 @@
 Слой синтетический. Файл `front.sqlite` собирает настоящий `deploy/front_build.py`:
 страницы проверяются вместе со сборщиком, а не по выдуманному файлу.
 """
+import html
 import importlib.util
 import re
 import sqlite3
@@ -12,6 +13,8 @@ from urllib.parse import quote
 
 import pytest
 
+from app.v2 import view
+from app.v2.query import parse
 from conftest import NOW
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -280,3 +283,28 @@ def test_stamped_assets_are_cached_forever(web):
     assert "immutable" in get(web, css).headers["cache-control"]
     assert web.get("/assets/index.css?v=1").headers["cache-control"] == "no-cache"
     assert web.get("/assets/v2/../../.env").status_code == 404
+
+
+# ── находки ревью ────────────────────────────────────────────────────────────
+
+def test_channel_page_survives_odd_data(layer, make_client, tmp_path, dsn):
+    assert view.headline(dict(platform="tg", views=0, views_ad=50, rate=0, subs=1000), 10)["mark"] is None
+    c = dict(platform="tg", views=0, views_ad=50, rate=0, g28=None, adv=0)
+    assert view.market(c, None, {}, {})["lines"][1]["verdict"] == ""
+
+
+@pytest.mark.parametrize("raw, value", [("7,5", 7.5), ("7.50", 7.5), ("7,0", 7), ("7", 7), ("7,", None), ("a,5", None)])
+def test_percent_bound_accepts_tenths(raw, value):
+    assert parse({"rate_min": raw}).ranges.get("rate_min") == value
+    assert parse({"grow_max": "-2,5"}).ranges == {"grow_max": -2.5}
+    assert "subs_min" not in parse({"subs_min": "7,5"}).ranges
+
+
+def test_old_view_link_never_leaves_the_site(web):
+    page = get(web, "http://testserver//evil.example/x").text
+    assert 'href="//evil' not in page and 'href="/evil.example/x?ui=old"' in page
+
+
+def test_report_link_keeps_the_channel(web):
+    link = html.unescape(re.search(r'href="(/report\?platform=[^"]+)"', get(web, "/tg/chan_5").text)[1])
+    assert "chan_5" in get(web, link).text

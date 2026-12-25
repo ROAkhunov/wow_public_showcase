@@ -1,6 +1,6 @@
 {# Обёртка нового фронта. Страница одинакова для всех: счётчики меню, выбор и
    список живут в браузере (v2.js), иначе её нельзя было бы держать в кэше. #}
-{%- set old_path = '/' if request.url.path.split('/')[1] in ('compare', 'list', 'rankings', 'topics', 'cities', 'advertisers', 'about', 'menu') else request.url.path -%}
+{%- set old_path = '/' if request.url.path.split('/')[1] in ('compare', 'list', 'rankings', 'topics', 'cities', 'advertisers', 'about', 'menu') else '/' ~ request.url.path.lstrip('/\\') -%}
 <!doctype html>
 <html lang="ru">
 <head>

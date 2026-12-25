@@ -25,6 +25,8 @@ RANGES = {
     "grow": ("g90", True, "Прирост за 90 дней, %"),
     "adv": ("adv", False, "Рекламодателей за полгода"),
 }
+#: у этих цифры на экране с десятыми, поэтому и граница может быть «7,5».
+TENTHS = {"rate", "grow"}
 FLAGS = ("order", "ret", "adviews", "siblings")
 MAX_VALUE = 10**12
 MAX_PRODUCT = 60
@@ -35,7 +37,7 @@ class Query:
     platform: str | None = None
     city: str | None = None
     topic: str | None = None
-    ranges: dict[str, int] = field(default_factory=dict)   # subs_min, grow_max…
+    ranges: dict[str, float] = field(default_factory=dict)   # subs_min, grow_max…
     order: bool = False
     returned: bool = False
     ad_views: bool = False
@@ -112,9 +114,13 @@ def query_string(pairs) -> str:
     return urlencode(pairs)
 
 
-def _number(raw: str | None, negative: bool) -> int | None:
+def _number(raw: str | None, negative: bool, tenths: bool = False) -> int | float | None:
     raw = (raw or "").replace(" ", "").replace("\u00a0", "").replace("−", "-")
     sign, digits = (-1, raw[1:]) if raw.startswith("-") else (1, raw)
+    if tenths and (m := re.fullmatch(r"([0-9]{1,6})[.,]([0-9])[0-9]{0,6}", digits)):
+        value = sign * float(f"{m[1]}.{m[2]}")
+        value = int(value) if value == int(value) else value
+        return value if negative or value >= 0 else None
     if not (digits.isascii() and digits.isdigit()) or len(digits) > 12:
         return None
     value = sign * int(digits)
@@ -130,7 +136,7 @@ def parse(params, *, platform: str | None = None, city: str | None = None,
     ranges = {}
     for key, (_, negative, _) in RANGES.items():
         for edge in ("min", "max"):
-            value = _number(params.get(f"{key}_{edge}"), negative)
+            value = _number(params.get(f"{key}_{edge}"), negative, key in TENTHS)
             # «От нуля» ничего не сужает, если меньше нуля не бывает.
             if value is None or (edge == "min" and value == 0 and not negative):
                 continue

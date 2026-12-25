@@ -280,7 +280,7 @@ sudo -u postgres psql -d showcase -c 'CREATE ROLE fomobase_passport LOGIN' \
 Первая установка, по порядку:
 
 ```bash
-sudo -u postgres psql -d showcase -f deploy/migrations/2026-12-25_front_v2.sql   # таблицы от имени владельца базы
+psql "$SHOWCASE_DSN" -f deploy/migrations/2026-12-25_front_v2.sql   # той же ролью, что у сайта: иначе он не увидит company_kind
 # роль, которой сборщик файла читает базу коллектора: три таблицы, только чтение
 sudo -u postgres psql -d datacollector -c "CREATE ROLE fomobase_front LOGIN" -c "\\password fomobase_front" \
   -c "ALTER ROLE fomobase_front SET default_transaction_read_only = on" \
@@ -296,7 +296,7 @@ cp deploy/nginx-fomobase-v2.conf /etc/nginx/conf.d/fomobase-v2.conf             
 - `fomobase-cache.conf`: `map $fomobase_filtered $fomobase_limit_key` → `map "$fb_ui$fomobase_filtered" $fomobase_limit_key`;
   в `$fomobase_cache_control` строка `"~^200:/assets/v2/v2\.(css|js)$" "";` и такая же для `analytics.js` (срок ставит приложение);
 - сайт, все четыре `location` с `proxy_pass`: `proxy_set_header X-Fomobase-UI $fb_ui;`
-- `/search`, `/search/suggest`, `/`: `proxy_cache_key "$host$request_uri$fb_ui";`
+- `/search`, `/search/suggest`, `/`: `proxy_cache_key "$fb_key$host$request_uri";`
 - `/`: `proxy_cache $fb_zone;`, `proxy_no_cache $fb_skip;`, `proxy_cache_bypass $fb_skip;`, `limit_req zone=fomobase_v2_filters burst=30 nodelay;`
 
 `/var/lib/wow-showcase/front.sqlite` пересобирает таймер `wow-showcase-front.timer` после смены схемы дампа, меньше 90%
