@@ -27,7 +27,7 @@ RANGES = {
 }
 #: у этих цифры на экране с десятыми, поэтому и граница может быть «7,5».
 TENTHS = {"rate", "grow"}
-FLAGS = ("order", "ret", "adviews", "siblings")
+FLAGS = ("order", "ret", "adviews")
 MAX_VALUE = 10**12
 MAX_PRODUCT = 60
 
@@ -41,7 +41,6 @@ class Query:
     order: bool = False
     returned: bool = False
     ad_views: bool = False
-    siblings: bool = False
     product: str = ""
     sort: str | None = None
     ascending: bool = False
@@ -73,7 +72,7 @@ class Query:
                 value = self.ranges.get(f"{key}_{edge}")
                 if value is not None:
                     out.append((f"{key}_{edge}", str(value)))
-        for key, on in zip(FLAGS, (self.order, self.returned, self.ad_views, self.siblings)):
+        for key, on in zip(FLAGS, (self.order, self.returned, self.ad_views)):
             if on:
                 out.append((key, "1"))
         if self.product:
@@ -90,7 +89,7 @@ class Query:
     def more(self) -> int:
         """Сколько условий задано в панели «Ещё условия»."""
         groups = {k.rsplit("_", 1)[0] for k in self.ranges} - {"subs"}
-        return len(groups) + sum((self.returned, self.ad_views, self.siblings, bool(self.product)))
+        return len(groups) + sum((self.returned, self.ad_views, bool(self.product)))
 
     @property
     def conditions(self) -> int:
@@ -150,7 +149,7 @@ def parse(params, *, platform: str | None = None, city: str | None = None,
         topic=topic or (params.get("cat") or "").strip()[:200] or None,
         ranges=ranges,
         order=params.get("order") == "1", returned=params.get("ret") == "1",
-        ad_views=params.get("adviews") == "1", siblings=params.get("siblings") == "1",
+        ad_views=params.get("adviews") == "1",
         product=" ".join((params.get("product") or "").split())[:MAX_PRODUCT],
         sort=sort, ascending=bool(sort) and params.get("dir") == "asc", page=int(page))
 

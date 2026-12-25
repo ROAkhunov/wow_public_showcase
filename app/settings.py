@@ -59,6 +59,10 @@ class Settings:
     #: ключ IndexNow (T-163): витрина отдаёт его по `/<ключ>.txt`, отправитель
     #: шлёт с ним адреса Яндексу. Нет ключа — нет ни маршрута, ни отправки.
     indexnow_key: str | None = None
+    #: показывать ли «площадки одного автора». Выключено (решение CEO 25.12.2026):
+    #: в дампе это каналы одного профиля WOWBLOGGER, а в профиле бывают каналы
+    #: разных людей. Включать, только когда связку станет давать другой источник.
+    author_links: bool = False
     #: файл поиска; собирает его `deploy/search_index.py` (`SHOWCASE_SEARCH_INDEX`).
     search_index: str = "/var/lib/wow-showcase/search.sqlite"
     #: файл нового фронта; собирает его `deploy/front_build.py` (`SHOWCASE_FRONT_FILE`).

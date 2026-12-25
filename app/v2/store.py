@@ -207,8 +207,6 @@ class Store:
             parts.append("ch.ret > 0")
         if q.ad_views:
             parts.append("ch.views_ad IS NOT NULL")
-        if q.siblings:
-            parts.append("ch.siblings = 1")
         if groups := q.products():
             like = "advertised_norm LIKE ? ESCAPE '\\'"
             words = " OR ".join("(" + " AND ".join([like] * len(g)) + ")" for g in groups)

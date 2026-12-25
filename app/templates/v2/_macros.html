@@ -25,7 +25,7 @@
 {% if r.divider %}<tr class="div"><td class="div" colspan="8">Дальше каналы, которые через Fomobase заказать нельзя: договаривайтесь с владельцем</td></tr>{% endif %}
 <tr class="row" data-id="{{ r.id }}" data-pf="{{ r.platform }}" data-v="{{ r.views if r.views is not none else '' }}" data-s="{{ r.subs or 0 }}">
 <td class="pick"><label><input class="ck" type="checkbox" aria-label="Выбрать {{ r.name }}"></label></td>
-<td class="name"><div class="who">{{ ava(r, '', base) }}<div><div class="nm"><a class="el" href="{{ r.url }}">{{ r.name }}</a><span class="plat">{{ pf(r.platform) }} {{ r.code }}{% if r.siblings %} + ещё{% endif %}</span></div>
+<td class="name"><div class="who">{{ ava(r, '', base) }}<div><div class="nm"><a class="el" href="{{ r.url }}">{{ r.name }}</a><span class="plat">{{ pf(r.platform) }} {{ r.code }}</span></div>
 {%- if comments %}<button class="cm el ym-hide-content" type="button" data-comment="{{ r.id }}">Добавить комментарий</button>{% else %}<div class="sub el about">{{ r.who }}</div>{% endif %}</div></div></td>
 <td class="r c-v" data-l="Просмотров у поста"><span class="n">{{ r.views_shown }}</span>{% if r.ad_shown %}<div class="sub"><i class="sq"></i>в рекламе ≈{{ r.ad_shown }}</div>{% endif %}</td>
 <td class="c-r" data-l="Видят пост"><span class="rate"><span class="n">{{ r.rate_shown }}</span>{{ ratebar(r.bar) }}</span>{% if r.over %}<div class="sub">видят и неподписчики</div>{% endif %}</td>
@@ -74,7 +74,7 @@
 </div>
 <div class="more"><div class="grid">{{ range(cond, 'views') }}{{ range(cond, 'rate') }}{{ range(cond, 'grow') }}{{ range(cond, 'adv') }}
 {% if cond.products or q.product %}<div><label class="lab" for="product">Что уже рекламировали</label><input class="in" style="margin-top:5px" id="product" name="product" maxlength="60" placeholder="Например, корма" value="{{ q.product }}"><p class="note">заполнено не у всех каналов</p></div>{% endif %}
-<div><label class="ckl"><input class="ck" type="checkbox" name="ret" value="1"{% if q.returned %} checked{% endif %}>Рекламодатели возвращались</label><label class="ckl"><input class="ck" type="checkbox" name="adviews" value="1"{% if q.ad_views %} checked{% endif %}>Есть просмотры рекламы</label><label class="ckl"><input class="ck" type="checkbox" name="siblings" value="1"{% if q.siblings %} checked{% endif %}>Автор ведёт несколько площадок</label></div>
+<div><label class="ckl"><input class="ck" type="checkbox" name="ret" value="1"{% if q.returned %} checked{% endif %}>Рекламодатели возвращались</label><label class="ckl"><input class="ck" type="checkbox" name="adviews" value="1"{% if q.ad_views %} checked{% endif %}>Есть просмотры рекламы</label></div>
 </div></div>
 <div class="go"><button class="bt bk" type="submit" data-show>Показать</button>{% if q.conditions %}<a class="u" href="{{ cond.action if cond.action == '/rankings' else '/' ~ (q.platform or '') }}">Очистить</a>{% endif %}</div>
 </form></div>

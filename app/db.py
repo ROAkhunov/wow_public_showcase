@@ -145,7 +145,8 @@ def pages_in(total: int, size: int) -> int:
 
 class Showcase:
     def __init__(self, dsn: str, pool_min: int = 1, pool_max: int = 8,
-                 pool_wait: float = 10.0):
+                 pool_wait: float = 10.0, author_links: bool = False):
+        self._author_links = author_links
         self._pool = psycopg2.pool.ThreadedConnectionPool(pool_min, pool_max, dsn)
         # Пул psycopg2 не ждёт: соединения кончились — сразу PoolError, то есть
         # пятисотка. Страницы рисуются в пуле потоков (до 40 на процесс), а
@@ -254,7 +255,7 @@ class Showcase:
                 WHERE s.channel_id = %s
                 ORDER BY c.subscribers DESC NULLS LAST, c.id
             """, (cid,))
-            siblings = cur.fetchall()
+            siblings = cur.fetchall() if self._author_links else []
 
             cur.execute("""
                 SELECT point_date, subscribers FROM channel_history
@@ -443,7 +444,7 @@ class Showcase:
         по всем строкам сразу (T-66), а не по строке: то же правило, что у
         семьи канала на странице (`channel()` выше).
         """
-        ids = [r["id"] for r in rows if r["blogger_has_siblings"]]
+        ids = [r["id"] for r in rows if self._author_links and r["blogger_has_siblings"]]
         siblings = self._by_channel(cur, """
             SELECT s.channel_id, c.platform, c.username_lower
             FROM channel_sibling s JOIN channel c ON c.id = s.sibling_channel_id

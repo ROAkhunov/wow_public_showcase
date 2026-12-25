@@ -653,6 +653,8 @@ def make_client(dsn):
     created = []
 
     def _make(**kw):
+        # На проде выключено; блок площадок в прежнем виде проверяется включённым.
+        kw.setdefault("author_links", True)
         settings = Settings(dsn=dsn, **kw)
         client = TestClient(create_app(settings), raise_server_exceptions=False)
         created.append(client)

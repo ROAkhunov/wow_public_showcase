@@ -183,7 +183,6 @@ def create_front(old: FastAPI, settings: Settings) -> FastAPI:
         for on, label, change in ((q.order, "с заказом у владельца тоже", dict(order=False)),
                                   (q.returned, "без «Рекламодатели возвращались»", dict(returned=False)),
                                   (q.ad_views, "без «Есть просмотры рекламы»", dict(ad_views=False)),
-                                  (q.siblings, "без «Автор ведёт несколько площадок»", dict(siblings=False)),
                                   (q.product, "без «Что уже рекламировали»", dict(product=""))):
             if on:
                 options.append((label, q.but(**change)))
@@ -668,7 +667,7 @@ def create_front(old: FastAPI, settings: Settings) -> FastAPI:
             facts=[f for f in card.conclusion(dict(full, facts=[
                 x for x in full["facts"] or [] if x["kind"] == "views"]))],
             returns=card.returns_line(full, False), ads=ads, plain=samples["plain"],
-            siblings=full["siblings"], similar=similar, last_post=view.day(full["last_post_at"]),
+            similar=similar, last_post=view.day(full["last_post_at"]),
             platform_name=PLATFORM_NAMES[platform], in_platform=view.IN_PLATFORM[platform], clip=clip)
 
     return front

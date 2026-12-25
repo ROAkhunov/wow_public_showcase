@@ -179,10 +179,6 @@
   <div class="group">
     <label class="check"><input type="checkbox" name="has_ads" value="1"
       {% if 'has_ads' in filters.flags %}checked{% endif %}> Есть рекламная история</label>
-    {# Чекбокс узкий: площадки-соседи есть у 1 923 каналов из 140 015. Цифра
-       рядом, чтобы пустая выдача не выглядела поломкой. #}
-    <label class="check"><input type="checkbox" name="has_siblings" value="1"
-      {% if 'has_siblings' in filters.flags %}checked{% endif %}> Автор ведёт несколько площадок</label>
   </div>
 
   </div>{# /side-scroll #}

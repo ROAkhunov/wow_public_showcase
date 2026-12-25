@@ -36,7 +36,6 @@
   {{ number('Доля рекламы в ленте, %', suffix, 'ads_min', 'ads_max') }}
   <div class="group">
     <label class="check"><input type="checkbox" name="has_ads" value="1"{% if 'has_ads' in query.filters.flags %} checked{% endif %}> Есть рекламная история</label>
-    <label class="check"><input type="checkbox" name="has_siblings" value="1"{% if 'has_siblings' in query.filters.flags %} checked{% endif %}> Автор ведёт несколько площадок</label>
   </div>
   </div>
   <div class="side-foot">

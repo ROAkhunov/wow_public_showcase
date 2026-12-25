@@ -54,13 +54,12 @@ RANGES = {
 }
 FLAGS = {
     "has_ads": "adv_total > 0",
-    "has_siblings": "blogger_has_siblings",
 }
 
 #: Порядок ключей в адресе — часть контракта: переставленные ключи это тот же
 #: список, и приводятся они именно к этому написанию.
 ORDER = ("subs_min", "subs_max", "views_min", "views_max", "ads_min", "ads_max",
-         "has_ads", "has_siblings", "cat", "sort")
+         "has_ads", "cat", "sort")
 
 #: Ключи, которые разбираются не здесь, но и мусором не считаются.
 PAGE_KEYS = ("page", "posts")

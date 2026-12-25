@@ -75,9 +75,12 @@ def test_checkbox_keeps_only_channels_with_an_advertising_history(layer, client)
     assert names(client.get("/?has_ads=1").text) == {"ch1", "ch3", "ch5"}
 
 
-def test_checkbox_keeps_only_authors_with_several_platforms(layer, client):
+def test_author_filter_is_gone(layer, client):
+    """Связку профилей WOWBLOGGER на сайте не используем (25.12.2026): условие
+    из адреса выпадает как любой незнакомый ключ, отметки в форме нет."""
     seed(layer).go_live()
-    assert names(client.get("/?has_siblings=1").text) == {"ch3"}
+    assert names(client.get("/?has_siblings=1").text) == {"ch1", "ch2", "ch3", "ch4", "ch5", "ch6"}
+    assert "has_siblings" not in client.get("/").text
 
 
 def test_filter_narrows_the_counter_too(layer, client):

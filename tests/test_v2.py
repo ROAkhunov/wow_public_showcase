@@ -329,3 +329,24 @@ def test_new_view_has_its_own_icon(web):
     assert len(icons) == 3 and all(u.startswith("/assets/v2/") for u in icons)
     assert all(get(web, u).status_code == 200 for u in icons)
     assert "/assets/favicon.svg" in web.get("/").text
+
+
+def test_profile_link_is_not_published_in_either_view(layer, make_client, tmp_path, dsn):
+    """Два канала одного профиля WOWBLOGGER друг на друга не указывают нигде."""
+    for i, pf, name in ((1, "tg", "first_one"), (2, "vk", "second_one")):
+        layer.channel(i, pf, name, blogger_id=7, blogger_has_siblings=True, wowblogger_slug="one-profile",
+                      family_subscribers=90_000, subscribers=45_000)
+    layer.sibling(1, 2)
+    layer.sibling(2, 1)
+    layer.go_live()
+    path = tmp_path / "f.sqlite"
+    assert builder.run(dsn, path, alert=pytest.fail)
+    web = make_client(front_file=str(path), author_links=False)
+    for headers in ({}, NEW):
+        card = web.get("/tg/first_one", headers=headers)
+        assert card.status_code == 200 and "second_one" not in card.text
+        for page in ("/tg", "/", "/search?q=first_one"):
+            text = web.get(page, headers=headers).text
+            assert "+ ещё" not in text and "у автора" not in text and "несколько площадок" not in text
+    from app.settings import Settings
+    assert Settings(dsn="x").author_links is False

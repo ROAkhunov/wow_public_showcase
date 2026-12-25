@@ -235,7 +235,7 @@
     var wide = window.matchMedia('(min-width:821px)'), timer, asked = 0, ranking = form.getAttribute('action') === '/rankings';
     var go = $('.go', form), more = $('#more');
     go.classList.add('auto');
-    if (more.hasAttribute('data-has')) more.checked = wide.matches && /[?&](views|rate|grow|adv|product|ret|adviews|siblings)/.test(location.search);
+    if (more.hasAttribute('data-has')) more.checked = wide.matches && /[?&](views|rate|grow|adv|product|ret|adviews)/.test(location.search);
     form.addEventListener('submit', function (e) { e.preventDefault(); apply(); });
     form.addEventListener('change', function (e) {
       var bar = e.target.closest('.bar');

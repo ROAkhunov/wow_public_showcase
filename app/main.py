@@ -182,7 +182,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(title="Fomobase", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.settings = settings
     app.state.db = Showcase(settings.dsn, settings.pool_min, settings.pool_max,
-                            settings.pool_wait)
+                            settings.pool_wait, settings.author_links)
 
     app.state.search = srch.Index(settings.search_index)
 
