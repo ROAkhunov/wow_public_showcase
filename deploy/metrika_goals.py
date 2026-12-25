@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 """Цели счётчика Яндекс Метрики для нового фронта.
 
-    METRIKA_TOKEN_FILE=/root/metrika_write.token python3 deploy/metrika_goals.py          # показать разницу
-    METRIKA_TOKEN_FILE=/root/metrika_write.token python3 deploy/metrika_goals.py --apply  # создать недостающие
+    python3 deploy/metrika_goals.py          # показать разницу
+    python3 deploy/metrika_goals.py --apply  # создать недостающие
 
-Токену нужно право `metrika:write`. Он живёт только в файле, после создания целей
-его отзывают, а файл удаляют. Существующие цели скрипт не меняет и не удаляет.
+Токен с правом `metrika:write` скрипт спрашивает при запуске (или читает из stdin).
+На диск его не класть: к серверу есть доступ у других людей. После создания целей
+токен отзывают. Существующие цели скрипт не меняет и не удаляет.
 События отправляет design-system/v2/analytics.js и v2.js, имена сверяет тест.
 """
+import getpass
 import json
-import os
 import sys
 import urllib.error
 import urllib.request
@@ -74,11 +75,9 @@ def call(token: str, body: dict | None = None) -> dict:
 
 
 def main() -> int:
-    path = os.environ.get("METRIKA_TOKEN_FILE")
-    if not path:
-        sys.exit("METRIKA_TOKEN_FILE не задан")
-    with open(path, encoding="utf-8") as f:
-        token = f.read().strip()
+    token = (getpass.getpass("Токен: ") if sys.stdin.isatty() else sys.stdin.readline()).strip()
+    if not token:
+        sys.exit("нет токена")
     need = missing(call(token)["goals"])
     print(f"Не хватает целей: {len(need)}" if need else "Все цели на месте")
     for goal in need:

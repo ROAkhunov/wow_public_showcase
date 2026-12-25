@@ -297,11 +297,11 @@ cp deploy/nginx-fomobase-v2.conf /etc/nginx/conf.d/fomobase-v2.conf             
   в `$fomobase_cache_control` строка `"~^200:/assets/v2/v2\.(css|js)$" "";` и такая же для `analytics.js` (срок ставит приложение);
 - сайт, все четыре `location` с `proxy_pass`: `proxy_set_header X-Fomobase-UI $fb_ui;`
 - `/search`, `/search/suggest`, `/`: `proxy_cache_key "$host$request_uri$fb_ui";`
-- `/`: `proxy_cache $fb_zone;`, `proxy_no_cache $fb_skip;`, `proxy_cache_bypass $fb_skip;`, `limit_req zone=fomobase_v2 burst=30 nodelay;`
+- `/`: `proxy_cache $fb_zone;`, `proxy_no_cache $fb_skip;`, `proxy_cache_bypass $fb_skip;`, `limit_req zone=fomobase_v2_filters burst=30 nodelay;`
 
 `/var/lib/wow-showcase/front.sqlite` пересобирает таймер `wow-showcase-front.timer` после смены схемы дампа, меньше 90%
 каналов — остаётся прежний файл и уходит алерт. Лог — `journalctl -u wow-showcase-front`, руками —
 `deploy/front_build.py --force`. Прогрева у нового вида нет, страницы живут в кэше час, с условиями — 10 минут.
 
-Цели Метрики создаёт `deploy/metrika_goals.py` по временному токену с правом `metrika:write`; повторный запуск дублей не делает.
+Цели Метрики создаёт `deploy/metrika_goals.py` по временному токену с правом `metrika:write` (спрашивает при запуске, на диск не класть); повторный запуск дублей не делает.
 Паспорта приходят в формате 2: ещё `advertised`, `avoid` и `public.company_kind`; формат 1 тоже принимается.
