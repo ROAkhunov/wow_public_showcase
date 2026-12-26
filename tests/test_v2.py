@@ -1001,3 +1001,9 @@ def test_search_file_skips_removed(layer, tmp_path, dsn):
     assert search.run(dsn, file, alert=pytest.fail)
     with sqlite3.connect(file) as db:
         assert db.execute("SELECT count(*), sum(id = 7) FROM ch").fetchone() == (29, 0)
+
+
+def test_platform_icons_are_served(web):
+    assert 'href="/assets/v2/max.png"' in get(web, "/").text
+    r = web.get("/assets/v2/max.png")
+    assert r.status_code == 200 and r.headers["content-type"] == "image/png"

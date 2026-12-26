@@ -24,7 +24,7 @@ summary{cursor:pointer}
 .u,.lk{color:var(--dim);text-decoration:underline;text-decoration-color:var(--border-strong);text-underline-offset:3px}.u:hover,.lk:hover{color:var(--accent)}
 .lk{border:0;background:none;padding:10px 0;cursor:pointer}
 .dt{text-decoration:underline dotted var(--muted);text-underline-offset:3px;cursor:help}
-.pf{width:14px;height:14px;flex:none;vertical-align:-2px}
+.pf{width:18px;height:14px;flex:none;vertical-align:-2px}
 
 /* оболочка */
 .skip{position:absolute;z-index:70;left:-9999px;top:8px;padding:10px 16px;background:var(--ink);color:var(--surface);border-radius:var(--rc)}.skip:focus{left:8px;color:var(--surface)}main:focus{outline:0}
