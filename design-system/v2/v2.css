@@ -264,7 +264,7 @@ input.cm{height:22px;text-decoration:none;border:1px solid var(--border);border-
 @media (min-width:1280px){.tw:not(.sc){overflow-x:visible}}
 @media (max-width:1400px){.c-v{width:150px}.c-r{width:188px}.c-s{width:108px}.c-g{width:84px}.c-a{width:126px}.c-o{width:110px}.code,.t th:not([aria-sort]) a i{display:none}}
 /* ноутбук и планшет: полоса уходит, процент остаётся; ниже 1180 название и «Заказать» стоят на месте, листаются только цифры */
-@media (min-width:821px) and (max-width:1279px){.t{min-width:900px}.t .rb,.t .ax{display:none!important}.t td .rate{justify-content:flex-end}.t td.c-r .sub{display:none}.c-r{width:110px}.t th.c-r{text-align:right}
+@media (min-width:821px) and (max-width:1279px){.t{min-width:900px}.t .rb,.t .ax{display:none!important}.t td .rate{justify-content:flex-end}.t td.c-r .sub{display:none}.c-r{width:114px}.t th.c-r{text-align:right}
   .bar{display:grid;grid-template-columns:repeat(4,minmax(0,1fr)) auto;gap:12px}.bar .chk{order:9}}
 @media (min-width:821px) and (max-width:1150px){.bar{grid-template-columns:repeat(3,minmax(0,1fr))}.bar .chk{grid-column:span 2;padding:0}.dd>div{left:auto;right:0}}
 @media (min-width:821px) and (max-width:1190px){
