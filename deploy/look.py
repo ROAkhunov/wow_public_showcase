@@ -48,7 +48,7 @@ TOPIC, CITY = quote("новости-и-сми"), "moskva"
 PAGES = ["/", "/tg", "/vk", "/max", "/yt", "/?sort=views", "/tg?sort=subs&dir=asc", "/tg?sort=adv&dir=asc", "/tg?page=2",
          "/tg?page=1500", "/tg?subs_min=10000&subs_max=500000&order=1", "/tg?subs_min=900000000", f"/category/{TOPIC}", f"/category/{TOPIC}/vk", f"/city/{CITY}",
          "/search?q=" + quote("новости"), "/search?q=mash", "/search?q=zzqqxxzz", "/rankings", "/topics", "/cities",
-         "/advertisers", "/podborki", "/compare", "/list", "/about", "/menu", "/privacy", "/report", "/net-takoj-stranicy"]
+         "/advertisers", "/podborki", "/compare", "/list", "/about", "/menu", "/privacy", "/report", "/reklama-v-telegram", "/net-takoj-stranicy"]
 #: тот же шаблон с другими данными: полная линейка ширин уже пройдена на соседе
 TWINS = ("/vk", "/max", "/yt", "/?sort=views", "/tg?sort=adv&dir=asc", "/tg?page=2", "/tg?subs_min=10000&subs_max=500000&order=1", f"/category/{TOPIC}/vk")
 
