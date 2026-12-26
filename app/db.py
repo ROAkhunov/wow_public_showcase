@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
@@ -26,6 +27,9 @@ import psycopg2.pool
 from app.query import FLAGS, RANGES, SORTS, Filters
 
 log = logging.getLogger("showcase")
+
+#: сколько секунд помнить список убранных каналов.
+REMOVED_TTL = 60
 
 
 #: колонки строки выдачи: одни и те же у каталога и поиска.
@@ -161,6 +165,7 @@ class Showcase:
         # Схемы без таблиц `landing_*` (T-160.1), о которых уже предупредили:
         # warning один на схему в процессе, а не на каждую подборку.
         self._landing_missing: set[str] = set()
+        self._removed: tuple[float, frozenset[int]] = (float("-inf"), frozenset())
 
     def close(self) -> None:
         self._pool.closeall()
@@ -220,6 +225,26 @@ class Showcase:
         with self._cursor() as (_, build):
             return build
 
+    # ── каналы, которых на сайте быть не должно ──────────────────────────
+    def removed(self) -> frozenset[int]:
+        """`public.channel_removed`, прочитанная не чаще раза в минуту. Не прочиталась — прежний список."""
+        read_at, known = self._removed
+        if time.monotonic() - read_at < REMOVED_TTL:
+            return known
+        with self._raw_cursor() as cur:
+            cur.execute("BEGIN READ ONLY; SET LOCAL lock_timeout = '200ms'; "
+                        "SET LOCAL statement_timeout = '500ms'")
+            try:
+                cur.execute("SELECT channel_id FROM public.channel_removed")
+                known = frozenset(r["channel_id"] for r in cur.fetchall())
+            except (psycopg2.errors.UndefinedTable, psycopg2.errors.InsufficientPrivilege,
+                    psycopg2.errors.LockNotAvailable, psycopg2.errors.QueryCanceled) as exc:
+                log.warning("список убранных каналов не прочитан: %s", type(exc).__name__)
+            finally:
+                cur.execute("ROLLBACK")
+        self._removed = (time.monotonic(), known)
+        return known
+
     # ── страница канала ──────────────────────────────────────────────────
     def channel(self, platform: str, username: str, *, feed_page: int = 1,
                 feed_size: int = 10, feed_first: int = 3) -> dict | None:
@@ -238,13 +263,14 @@ class Showcase:
         вчерашний дамп их не знает, поэтому `_maybe`, и карточка на нём
         отвечает без этих блоков, а не пятисоткой.
         """
+        removed = self.removed()
         with self._cursor() as (cur, build):
             cur.execute("""
                 SELECT * FROM channel
                 WHERE platform = %s AND username_lower = lower(%s)
             """, (platform, username))
             channel = cur.fetchone()
-            if not channel:
+            if not channel or channel["id"] in removed:
                 return None
             cid = channel["id"]
 
@@ -433,6 +459,9 @@ class Showcase:
             params.append(value)
         for flag in filters.flags:
             where.append(f"c.{FLAGS[flag]}")
+        if removed := self.removed():
+            where.append("c.id <> ALL(%s)")
+            params.append(list(removed))
         clause = ("WHERE " + " AND ".join(where)) if where else ""
         order = f"c.{SORTS[filters.sort]} DESC NULLS LAST, c.id"
 
@@ -481,6 +510,8 @@ class Showcase:
         """
         if not ids:
             return []
+        removed = self.removed()
+        ids = [i for i in ids if i not in removed]
         with self._cursor() as (cur, _):
             cur.execute(f"SELECT {ROW_COLUMNS} FROM channel c WHERE c.id = ANY(%s)", (ids,))
             by_id = {r["id"]: r for r in cur.fetchall()}
@@ -513,12 +544,13 @@ class Showcase:
     def channel_name(self, platform: str, username_lower: str) -> str | None:
         """Показываемое имя канала для формы обращения, или None, если пары
         нет в живой схеме — обращение всё равно принимается."""
+        removed = self.removed()
         with self._cursor() as (cur, _):
-            cur.execute("SELECT display_name FROM channel "
+            cur.execute("SELECT id, display_name FROM channel "
                         "WHERE platform = %s AND username_lower = %s",
                         (platform, username_lower))
             row = cur.fetchone()
-            return row["display_name"] if row else None
+            return row["display_name"] if row and row["id"] not in removed else None
 
     def submit_report(self, *, platform: str | None, username_lower: str | None,
                       kind: str, details: str, email: str | None,
@@ -602,14 +634,15 @@ class Showcase:
         sides = (("<=", "c.subscribers DESC NULLS LAST, c.id"),
                  (">", "c.subscribers ASC NULLS FIRST, c.id DESC"))
         rows: list[dict] = []
+        removed = list(self.removed())
         with self._cursor() as (cur, _):
             for edge, order in sides:
                 cur.execute(f"""
                     SELECT {columns} FROM channel c
-                     WHERE c.platform = %s AND c.id <> %s AND c.subscribers {edge} %s
+                     WHERE c.platform = %s AND c.id <> ALL(%s) AND c.subscribers {edge} %s
                      {same_topic}
                      ORDER BY {order} LIMIT %s
-                """, ([channel["platform"], channel["id"], subscribers]
+                """, ([channel["platform"], [channel["id"], *removed], subscribers]
                       + ([slugs] if slugs else []) + [limit]))
                 rows += cur.fetchall()
         # Ближайшие выбираются здесь: половины приезжают каждая со своей
@@ -694,6 +727,7 @@ class Showcase:
         warning на схему в каждом процессе.
         """
         key = (platform, category_slug, city_slug)
+        removed = self.removed()
 
         def where(alias: str = "") -> str:
             return (f"{alias}platform = %s AND {alias}category_slug = %s "
@@ -712,7 +746,7 @@ class Showcase:
                     WHERE {where('s.')}
                     ORDER BY s.kind, s.rank
                 """, key)
-                slices = cur.fetchall()
+                slices = [r for r in cur.fetchall() if r["id"] not in removed]
                 cur.execute(f"SELECT rank, label, channels, placements FROM landing_advertiser "
                             f"WHERE {where()} ORDER BY rank", key)
                 advertisers = cur.fetchall()
@@ -723,7 +757,7 @@ class Showcase:
                     WHERE {where('f.')}
                     ORDER BY f.rank
                 """, key)
-                facts = cur.fetchall()
+                facts = [r for r in cur.fetchall() if r["channel_id"] not in removed]
             except (psycopg2.errors.UndefinedTable, psycopg2.errors.UndefinedColumn) as exc:
                 with self._index_lock:
                     first = build.schema not in self._landing_missing
@@ -790,6 +824,8 @@ class Showcase:
         if platform:
             where += " AND platform = %s"
             params.append(platform)
+        where += " AND id <> ALL(%s)"
+        params.append(list(self.removed()))
         with self._cursor() as (cur, _):
             cur.execute(f"""
                 SELECT platform, username_lower,
@@ -830,17 +866,18 @@ class Showcase:
         # Колонка приехала с раскаткой T-83, а боевая схема собрана вчерашним
         # кодом: до первой ночной сборки её там нет, и карта сайта обязана
         # работать всё это время — со старой датой, но работать.
+        removed = list(self.removed())
         rows = self._maybe("""
             SELECT platform, username_lower,
                    COALESCE(changed_at, built_at) AS changed_at
-            FROM channel ORDER BY id LIMIT %s OFFSET %s
-        """, (size, (number - 1) * size))
+            FROM channel WHERE id <> ALL(%s) ORDER BY id LIMIT %s OFFSET %s
+        """, (removed, size, (number - 1) * size))
         if rows:
             return rows
         with self._cursor() as (cur, _):
             # В карту едет только нижний регистр: адрес у страницы один.
             cur.execute("""
                 SELECT platform, username_lower, built_at AS changed_at FROM channel
-                ORDER BY id LIMIT %s OFFSET %s
-            """, (size, (number - 1) * size))
+                WHERE id <> ALL(%s) ORDER BY id LIMIT %s OFFSET %s
+            """, (removed, size, (number - 1) * size))
             return cur.fetchall()

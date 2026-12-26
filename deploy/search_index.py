@@ -108,11 +108,13 @@ def _readers(text: str | None) -> str:
     return " ".join(w for w in words(text) if not _COMMON.match(w))
 
 
-def fill(out: sqlite3.Connection, rows) -> int:
+def fill(out: sqlite3.Connection, rows, removed: set[int] = frozenset()) -> int:
     # Рекламные контакты карточка из описания убирает, поэтому и найти по ним нельзя.
     count = 0
     for (cid, platform, uname, url, name, description, subs, views, ads, adv_total,
          siblings, city, city_slug, names, slugs, about, readers, geo) in rows:
+        if cid in removed:
+            continue
         shown = name or uname
         out.execute(
             "INSERT INTO ch VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -140,12 +142,17 @@ def build(conn, schema: str, built_at, path: Path) -> int:
         with conn.cursor() as cur:
             cur.execute("SELECT to_regclass('public.channel_passport') IS NOT NULL")
             has = cur.fetchone()[0]
+            cur.execute("SELECT to_regclass('public.channel_removed') IS NOT NULL")
+            removed = set()
+            if cur.fetchone()[0]:
+                cur.execute("SELECT channel_id FROM public.channel_removed")
+                removed = {cid for cid, in cur.fetchall()}
         with conn.cursor("search_index") as cur:
             cur.itersize = BATCH
             cur.execute(SELECT.format(
                 schema=schema.replace('"', ""), limit=MAX_DESCRIPTION,
                 passport=PASSPORT if has else "NULL, NULL, NULL", join=PASSPORT_JOIN if has else ""))
-            count = fill(out, cur)
+            count = fill(out, cur, removed)
         out.execute("INSERT INTO meta VALUES (?, ?, ?)", (schema, str(built_at), count))
         out.execute("COMMIT")
         out.executescript(INDEXES)

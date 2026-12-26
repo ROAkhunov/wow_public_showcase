@@ -269,6 +269,8 @@ def _reset(dsn: str) -> None:
             cur.execute((ROOT / "deploy" / "migrations" / "2026-12-26_feedback.sql").read_text(encoding="utf-8"))
             cur.execute("DELETE FROM public.feedback")
             cur.execute("DELETE FROM public.channel_topic")
+            cur.execute((ROOT / "deploy" / "migrations" / "2026-12-26_channel_removed.sql").read_text(encoding="utf-8"))
+            cur.execute("DELETE FROM public.channel_removed")
             cur.execute((ROOT / "deploy" / "migrations" / "2026-12-25_channel_near.sql").read_text(encoding="utf-8"))
             cur.execute("DELETE FROM public.channel_near")
             cur.execute("DELETE FROM public.company_kind")

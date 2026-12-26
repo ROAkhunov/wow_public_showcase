@@ -613,7 +613,7 @@ def test_llms_txt_has_no_dead_links(web, opened):
 def test_channel_has_profile_markup(web):
     page = ld(get(web, "/tg/chan_5").text, "ProfilePage")
     who = page["mainEntity"]
-    assert page["dateModified"] == NOW.date().isoformat()
+    assert page["dateModified"] == (NOW - timedelta(hours=6)).date().isoformat()
     assert who["name"] == "Канал номер 5" and who["url"].endswith("/tg/chan_5") and page["url"] == who["url"]
     assert who["description"] == "Новости города"
     assert len(who["sameAs"]) == 1 and who["sameAs"][0].startswith("https://t.me/")
@@ -964,3 +964,40 @@ def test_second_build_does_not_touch_the_running_one(layer, tmp_path, dsn):
         assert not builder.run(dsn, file, force=True, alert=pytest.fail)
         assert temp.exists() and not file.exists()
     assert builder.run(dsn, file, alert=pytest.fail) and file.exists() and not temp.exists()
+
+
+def test_removed_channel_is_gone_everywhere(layer, make_client, tmp_path, dsn):
+    """Сначала страница закрывается по старому файлу, после сборки канал уходит и из списков. Второй вид тоже."""
+    seed(layer)
+    file = tmp_path / "front.sqlite"
+    assert builder.run(dsn, file, alert=pytest.fail)
+    with layer.conn.cursor() as cur:
+        cur.execute("INSERT INTO public.channel_near VALUES (5, '{21}', '{6,7}')")
+        cur.execute("INSERT INTO public.channel_removed VALUES (7), (21)")
+    client = make_client(front_file=str(file))
+    for headers in (NEW, {}):
+        assert client.get("/tg/chan_7", headers=headers).status_code == 404
+        assert client.get("/tg/chan_6", headers=headers).status_code == 200
+    assert builder.run(dsn, file, force=True, alert=pytest.fail)
+    client = make_client(front_file=str(file))
+    for headers in (NEW, {}):
+        for url in ("/", "/tg", "/vk", "/category/" + quote(NEWS), "/city/kazan", "/tg/chan_5", "/tg/chan_6"):
+            text = client.get(url, headers=headers).text
+            assert "chan_7\"" not in text and "chan_21\"" not in text, (url, headers)
+    assert get(client, "/api/peek/7").status_code == 404
+    assert get(client, f"/advertisers/{FIRM}").text.count("/tg/chan_7") == 0
+    site = client.get("/sitemap-channels-1.xml").text
+    assert "/tg/chan_5<" in site and "/tg/chan_7<" not in site and "/vk/chan_21<" not in site
+
+
+def test_search_file_skips_removed(layer, tmp_path, dsn):
+    spec = importlib.util.spec_from_file_location("search_index", ROOT / "deploy" / "search_index.py")
+    search = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(search)
+    seed(layer)
+    with layer.conn.cursor() as cur:
+        cur.execute("INSERT INTO public.channel_removed VALUES (7)")
+    file = tmp_path / "search.sqlite"
+    assert search.run(dsn, file, alert=pytest.fail)
+    with sqlite3.connect(file) as db:
+        assert db.execute("SELECT count(*), sum(id = 7) FROM ch").fetchone() == (29, 0)

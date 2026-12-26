@@ -219,3 +219,30 @@ def test_bad_topics_snapshot_changes_nothing(base, bad):
     with pytest.raises(loader.BadSnapshot):
         load(base, packed4([bad]))
     assert select(base, "SELECT channel_id FROM public.channel_topic") == [(7,)]
+
+
+# ── формат 5: каналы, которых на сайте быть не должно ────────────────────────
+
+def packed5(ids, **head):
+    return packed(COOK2, *ids, head={"format": 5, "count": 1, "companies": 0, "near": 0, "topics": 0,
+                                         "removed": len(ids), **head})
+
+
+def test_removed_list_is_replaced_even_by_an_empty_one(base):
+    ids = "SELECT channel_id FROM public.channel_removed ORDER BY 1"
+    assert load(base, packed5([[3], [9]]))["removed"] == 2
+    load(base, packed4([]))
+    assert select(base, ids) == [(3,), (9,)]
+    load(base, packed5([[4]]))
+    assert select(base, ids) == [(4,)]
+    load(base, packed5([]))
+    assert select(base, ids) == []
+
+
+@pytest.mark.parametrize("blob", [packed5([[0]]), packed5([[1, 2]]), packed5([["1"]]), packed5([[1]], removed=None),
+                                  packed5([[1]], removed=2), packed5([[1]], removed=5000), packed5([[1], [1]])])
+def test_bad_removed_list_changes_nothing(base, blob):
+    load(base, packed5([[7]]))
+    with pytest.raises((loader.BadSnapshot, psycopg2.Error)):
+        load(base, blob)
+    assert select(base, "SELECT channel_id FROM public.channel_removed") == [(7,)]

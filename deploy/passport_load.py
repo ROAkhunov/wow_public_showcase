@@ -8,7 +8,9 @@
 `[ИНН организации, род занятий]` для `public.company_kind`, K массивов
 `[id канала, [он же в других соцсетях], [похожие]]` для `public.channel_near`
 и T массивов `[id канала, [слаги тем]]` для `public.channel_topic`.
-Прежние форматы принимаются тоже: 3 — без T, 2 — ещё и без K, 1 — ещё и без двух последних полей
+Формат 5 добавляет `"removed": R` и R массивов `[id канала]` для `public.channel_removed`: этих каналов на сайте
+быть не должно. Здесь пустой список — тоже список: он очищает таблицу.
+Прежние форматы принимаются тоже: 4 — без R, 3 — ещё и без T, 2 — ещё и без K, 1 — ещё и без двух последних полей
 и компаний. Чего в снимке нет, то остаётся как было.
 
 Всё или ничего, одной транзакцией: оборванный поток, негодная строка или
@@ -32,7 +34,9 @@ from datetime import date
 
 import psycopg2
 
-FORMATS = (1, 2, 3, 4)
+FORMATS = (1, 2, 3, 4, 5)
+#: больше — у источника сломалось правило, а не прибавилось каналов.
+MAX_REMOVED = 1000
 MAX_NEAR = 20
 MAX_TOPICS = 5
 SLUG = re.compile(r"[\w-]{1,100}")
@@ -86,7 +90,7 @@ def _slugs(value) -> str:
 
 def rows(stream, head_out: dict | None = None):
     """Проверенные строки снимка: `("p", …)` — паспорт, `("k", …)` — род занятий,
-    `("n", …)` — связи и похожие, `("t", …)` — темы.
+    `("n", …)` — связи и похожие, `("t", …)` — темы, `("r", …)` — убрать с сайта.
 
     Недочитан или лишнее — BadSnapshot."""
     text = io.TextIOWrapper(gzip.GzipFile(fileobj=stream), encoding="utf-8")
@@ -107,15 +111,24 @@ def rows(stream, head_out: dict | None = None):
         topics = head.get("topics", 0) if head["format"] >= 4 else 0
         if type(topics) is not int or not 0 <= topics <= MAX_ROWS:
             raise BadSnapshot("негодное число тем")
+        removed = head.get("removed") if head["format"] >= 5 else 0
+        if type(removed) is not int or not 0 <= removed <= MAX_REMOVED:
+            raise BadSnapshot("негодное число убранных каналов")
         if head_out is not None:
-            head_out.update(wide=wide, companies=companies)
-        got, total = 0, count + companies + near + topics
+            head_out.update(wide=wide, companies=companies, removes=head["format"] >= 5)
+        got, total = 0, count + companies + near + topics + removed
         while line := text.readline(MAX_LINE):
             got += 1
             if got > total:
                 raise BadSnapshot("строк больше обещанного")
             row = _json(line, got + 1)
             try:
+                if got > total - removed:
+                    cid, = row
+                    if type(cid) is not int or not 0 < cid < 2**63:
+                        raise BadSnapshot("негодный id")
+                    yield "r", (cid,)
+                    continue
                 if got > count + companies + near:
                     cid, slugs = row
                     if type(cid) is not int or not 0 < cid < 2**63:
@@ -159,13 +172,15 @@ def load(conn, stream) -> dict:
     with conn, conn.cursor() as cur:
         cur.execute("SET LOCAL lock_timeout = '10s'")
         head: dict = {}
-        parts: dict[str, list[str]] = {"p": [], "k": [], "n": [], "t": []}
-        totals = {"p": 0, "k": 0, "n": 0, "t": 0}
-        tables = {"p": "incoming", "k": "incoming_kind", "n": "incoming_near", "t": "incoming_topic"}
+        parts: dict[str, list[str]] = {"p": [], "k": [], "n": [], "t": [], "r": []}
+        totals = dict.fromkeys(parts, 0)
+        tables = {"p": "incoming", "k": "incoming_kind", "n": "incoming_near", "t": "incoming_topic",
+                  "r": "incoming_removed"}
         cur.execute("CREATE TEMP TABLE incoming_kind (inn TEXT PRIMARY KEY, kind TEXT) ON COMMIT DROP")
         cur.execute("CREATE TEMP TABLE incoming_near (channel_id BIGINT PRIMARY KEY, links BIGINT[], "
                     "alike BIGINT[]) ON COMMIT DROP")
         cur.execute("CREATE TEMP TABLE incoming_topic (channel_id BIGINT PRIMARY KEY, slugs TEXT[]) ON COMMIT DROP")
+        cur.execute("CREATE TEMP TABLE incoming_removed (channel_id BIGINT PRIMARY KEY) ON COMMIT DROP")
 
         def flush(key):
             if parts[key]:
@@ -181,10 +196,8 @@ def load(conn, stream) -> dict:
             totals[key] += 1
             if len(parts[key]) == 5000:
                 flush(key)
-        flush("p")
-        flush("k")
-        flush("n")
-        flush("t")
+        for key in parts:
+            flush(key)
         cur.execute("SELECT count(*) FROM public.channel_passport")
         before = cur.fetchone()[0]
         if totals["p"] < before * FLOOR:
@@ -240,6 +253,10 @@ def load(conn, stream) -> dict:
             cur.execute("DELETE FROM public.channel_topic t WHERE NOT EXISTS "
                         "(SELECT 1 FROM incoming_topic i WHERE i.channel_id = t.channel_id)")
             out["topics"] = totals["t"]
+        if head["removes"]:
+            cur.execute("DELETE FROM public.channel_removed")
+            cur.execute("INSERT INTO public.channel_removed SELECT channel_id FROM incoming_removed")
+            out["removed"] = totals["r"]
         return out
 
 
