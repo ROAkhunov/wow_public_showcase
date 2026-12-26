@@ -103,7 +103,8 @@ def test_sections_map_drops_adult_sections_and_lastmod(site):
     assert "/category/18" not in paths and "/category/18/tg" not in paths
     # С T-160.1 в карте и страница «Все подборки»: подборки она не считается.
     assert sorted(paths) == sorted(["/", "/podborki", "/tg", "/vk", "/max", "/yt",
-                                    "/category/finance", "/category/finance/tg"])
+                                    "/category/finance", "/category/finance/tg",
+                                    "/reklama-v-telegram"])
     assert "lastmod" not in xml
 
 

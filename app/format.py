@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import html
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 NBSP = " "
 
@@ -41,6 +41,18 @@ def date_ru(value) -> str:
     if not isinstance(value, date):
         return "—"
     return f"{value.day} {MONTHS[value.month - 1]} {value.year}"
+
+
+def week_ru(monday: date) -> str:
+    """Неделя по её понедельнику: «с 21 по 27 декабря 2026»."""
+    sunday = monday + timedelta(days=6)
+    if monday.year != sunday.year:
+        start = date_ru(monday)
+    elif monday.month != sunday.month:
+        start = f"{monday.day} {MONTHS[monday.month - 1]}"
+    else:
+        start = str(monday.day)
+    return f"с {start} по {date_ru(sunday)}"
 
 
 def clip(text: str | None, limit: int = 420) -> str:

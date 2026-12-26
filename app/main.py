@@ -29,7 +29,7 @@ from app import jsonld
 from app import report as rep
 from app import search as srch
 from app import texts as tx
-from app.chart import sparkline
+from app.chart import SHARE_HEIGHT, SHARE_PAD_Y, SHARE_WIDTH, share_chart, sparkline
 from app.db import Page, Showcase, ShowcaseBusy, ShowcaseUnavailable, pages_in
 from app.links import wow_url
 from app.query import (FLAGS, RANGES, SEARCH_SORT_NAMES, SEARCH_URL, SORT_NAMES, SORTS,
@@ -39,9 +39,9 @@ from app.llms import llms_text
 from app.topics import CITY_HEADINGS, city_heading
 from app.v2.app import UiSwitch, create_front
 from app.sitemap import (ADULT_CATEGORY, CITY_PLATFORMS, HUB_URL, MIN_LANDING_CHANNELS,
-                         build_section_map, category_url, channel_path, city_pages,
+                         REKLAMA_URL, build_section_map, category_url, channel_path, city_pages,
                          city_totals, city_url, file_group, file_rows, group_files,
-                         section_paths)
+                         section_file_paths)
 
 ROOT = Path(__file__).resolve().parent.parent
 ASSETS_DIR = ROOT / "design-system"
@@ -190,7 +190,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
     templates.env.filters.update(num=fmt.num, pct=fmt.pct, signed=fmt.signed,
-                                 date_ru=fmt.date_ru, clip=fmt.clip, clip_lines=fmt.clip_lines,
+                                 date_ru=fmt.date_ru, week_ru=fmt.week_ru, clip=fmt.clip,
+                                 clip_lines=fmt.clip_lines,
                                  strip_ad_contacts=fmt.strip_ad_contacts,
                                  reach=fmt.reach, reach_promise=fmt.reach_promise)
     templates.env.globals.update(plural=fmt.plural, platform_names=PLATFORM_NAMES,
@@ -842,7 +843,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # оттуда вне карты. Сама она в карте второй, после главной; число
         # подборок (`build_meta.index_sections`, T-160) её не считает.
         # Список путей общий с отправителем IndexNow (T-163, `app.sitemap`).
-        urls = section_paths(section_map())
+        urls = section_file_paths(section_map())
         # `lastmod` у разделов нет (T-160): он был датой сборки у всех сразу и
         # каждое утро объявлял, что изменился весь сайт.
         xml = app.state.templates.get_template("sitemap_sections.xml").render(
@@ -1011,6 +1012,34 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # обрывалась на «Данные собраны из открытых источников», и подвал на
         # этой странице отличался от всех остальных.
         return render(request, "privacy.html", built_at=app.state.db.build().built_at)
+
+    # ── доля рекламы по неделям (T-213.6) ────────────────────────────────
+    # Регистрируется до `/{platform}`. Параметры адреса не читаются вовсе:
+    # ссылка из СМИ с меткой открывается без редиректа.
+    # Подпись до первой закрытой недели: списки каналов собираются по двум
+    # полным неделям, у MAX это январь.
+    share_soon = {"tg": "4 января", "vk": "4 января", "yt": "4 января", "max": "25 января"}
+
+    @app.get(REKLAMA_URL, response_class=HTMLResponse)
+    def ad_share_page(request: Request):
+        build = app.state.db.build()
+        marks = freshness(build)
+        already = unchanged(request, marks)
+        if already is not None:
+            return already
+        weeks, rule_days = app.state.db.ad_share()
+        blocks = []
+        for code in ("tg", "vk", "yt", "max"):
+            own = [w for w in weeks if w["platform"] == code]
+            blocks.append(dict(code=code, name=PLATFORM_NAMES[code], soon=share_soon[code],
+                               last=own[-1] if own else None,
+                               chart=share_chart(own, rule_days)))
+        response = render(request, "reklama.html", blocks=blocks, built_at=build.built_at,
+                          updated=max((w["closed_on"] for w in weeks), default=None),
+                          chart_width=SHARE_WIDTH, chart_height=SHARE_HEIGHT,
+                          chart_pad=SHARE_PAD_Y)
+        response.headers.update(marks)
+        return response
 
     # ── поиск ────────────────────────────────────────────────────────────
     # Каналы ищутся в отдельном файле (`app/search.py`), Postgres отдаёт только

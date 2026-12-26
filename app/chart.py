@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from datetime import date
 
@@ -75,3 +76,69 @@ def sparkline(history: list[dict]) -> Sparkline | None:
         f"{'M' if i == 0 else 'L'}{x(i):.1f},{y(v):.1f}" for i, (_, v) in enumerate(points))
     area = f"{line} L{x(len(points) - 1):.1f},{HEIGHT - PAD} L{x(0):.1f},{HEIGHT - PAD} Z"
     return Sparkline(line, area, points[0][0], points[-1][0], low, high)
+
+
+# ── доля рекламы по неделям (T-213.6) ────────────────────────────────────────
+# Только геометрия: точки и отрезки в координатах viewBox. SVG тянется по
+# ширине блока, поэтому подписи в нём не рисуются, они стоят разметкой.
+SHARE_WIDTH = 600
+SHARE_HEIGHT = 140
+_SHARE_PAD_X = 8
+SHARE_PAD_Y = 9  # подписи шкалы стоят вровень с верхней и нижней линиями
+
+
+@dataclass(frozen=True)
+class ShareChart:
+    line: str                              # "" если соединять нечего
+    dots: list[tuple[str, date, float]]    # путь точки, неделя, доля в %
+    marks: list[tuple[str, float, date]]   # путь пунктира, его место в %, дата
+    top: int                               # верх шкалы, %; низ всегда 0
+    first_week: date
+    last_week: date
+
+
+def _share_top(values: list[float]) -> int:
+    ceiling = max(values, default=0) * 1.15
+    step = 1 if ceiling <= 5 else 5 if ceiling <= 40 else 10
+    return max(step, math.ceil(ceiling / step) * step)
+
+
+def share_chart(weeks: list[dict], rule_days: list[date]) -> ShareChart | None:
+    """График площадки по закрытым неделям, по возрастанию недели.
+
+    Неделя без доли точки не даёт, и линия на ней рвётся. Пунктир смены правил
+    стоит между неделей, закрытой до смены, и первой закрытой после."""
+    if not weeks:
+        return None
+    top = _share_top([w["share"] for w in weeks if w["share"] is not None])
+    count = len(weeks)
+
+    def x(i: int) -> float:
+        if count == 1:
+            return SHARE_WIDTH / 2
+        return _SHARE_PAD_X + i * (SHARE_WIDTH - _SHARE_PAD_X * 2) / (count - 1)
+
+    def y(value: float) -> float:
+        return SHARE_HEIGHT - SHARE_PAD_Y - value / top * (SHARE_HEIGHT - SHARE_PAD_Y * 2)
+
+    line, dots, run = [], [], []
+    for i, week in enumerate(weeks + [{"share": None}]):
+        if week["share"] is None:
+            if len(run) > 1:
+                line.append("M" + " L".join(run))
+            run = []
+            continue
+        at = f"{x(i):.1f},{y(week['share']):.1f}"
+        run.append(at)
+        dots.append((f"M{at} h0", week["week"], week["share"]))
+
+    marks = []
+    for day in rule_days:
+        after = next((i for i, w in enumerate(weeks) if w["closed_on"] >= day), None)
+        if after == 0:
+            continue  # вся показанная история посчитана уже по новым правилам
+        at = SHARE_WIDTH - _SHARE_PAD_X / 3 if after is None else (x(after - 1) + x(after)) / 2
+        marks.append((f"M{at:.1f},0 V{SHARE_HEIGHT}", round(100 * at / SHARE_WIDTH, 1), day))
+
+    return ShareChart(" ".join(line), dots, marks, top,
+                      weeks[0]["week"], weeks[-1]["week"])

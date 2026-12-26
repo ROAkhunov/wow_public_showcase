@@ -786,6 +786,15 @@ class Showcase:
         except psycopg2.errors.UndefinedColumn:
             return []
 
+    # ── доля рекламы по неделям (T-213.6) ────────────────────────────────
+    def ad_share(self) -> tuple[list[dict], list]:
+        """Закрытые недели по возрастанию (доля в %) и дни смены правил поиска.
+        Считает коллектор; на дампе без этих таблиц оба списка пустые."""
+        weeks = self._maybe("SELECT platform, week, 100.0 * share AS share, channels, "
+                            "counted, closed_on FROM ad_share_week ORDER BY platform, week")
+        rules = self._maybe("SELECT seen_on FROM ad_share_rules ORDER BY seen_on")
+        return weeks, [r["seen_on"] for r in rules]
+
     # ── состав индекса (T-160) ───────────────────────────────────────────
     def index_state(self) -> IndexState:
         """Открытые карточки боевой схемы по группам и площадкам.

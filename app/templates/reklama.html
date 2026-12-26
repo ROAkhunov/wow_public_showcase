@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+
+{% block title %}Доля рекламы в Telegram, ВКонтакте, YouTube и MAX по неделям · Fomobase{% endblock %}
+{% block description %}Какая часть постов в Telegram, ВКонтакте, YouTube и MAX рекламная: доля за последнюю неделю по каждой площадке, график по неделям и описание метода.{% endblock %}
+
+{# Дата на странице одна: последнее закрытие недели, она же в подвале. #}
+{% block footer_updated %}{% if updated or built_at %} Последнее обновление {{ (updated or built_at) | date_ru }}.{% endif %}{% endblock %}
+
+{% block toup %}{% include "_to_top.html" %}{% endblock %}
+
+{% block body %}
+<section class="panel legal">
+  <h1>Доля рекламы в Telegram, ВКонтакте, YouTube и MAX</h1>
+  <p>Какая часть постов за неделю рекламная. Считаем по постоянному списку каналов на каждой площадке, <a href="#method">как именно</a>.</p>
+  {% if updated %}<div class="sub">Обновлено {{ updated | date_ru }}</div>{% endif %}
+</section>
+
+{% for b in blocks %}
+<section class="panel legal share" id="{{ b.code }}">
+  <h2>{{ b.name }}</h2>
+  {% if b.last %}
+  {% if b.last.share is not none %}
+  <div class="share-value adv">{{ b.last.share | pct }}</div>
+  <div class="sub">рекламных постов за неделю {{ b.last.week | week_ru }}</div>
+  {% else %}
+  <div class="share-value none">нет цифры</div>
+  <div class="sub">За неделю {{ b.last.week | week_ru }} прочитано меньше 75% каналов списка.</div>
+  {% endif %}
+  <div class="sub">В счёте {{ b.last.counted | num }} из {{ b.last.channels | num }} {{ plural(b.last.channels, "канала", "каналов", "каналов") }} списка</div>
+  {% else %}
+  <div class="share-value none">данные появятся {{ b.soon }}</div>
+  {% endif %}
+  {% set c = b.chart %}
+  {% if c %}
+  <div class="share-chart">
+    {% if c.marks %}
+    <div class="share-dates">
+      {% for _, at, day in c.marks %}<span class="share-mark-date" style="--at: {{ at }}%">{{ day | date_ru }}</span>{% endfor %}
+    </div>
+    {% endif %}
+    <div class="share-scale"><span>{{ c.top }}%</span><span>0%</span></div>
+    <svg class="share-plot" viewBox="0 0 {{ chart_width }} {{ chart_height }}" preserveAspectRatio="none" role="img"
+         aria-label="{{ b.name }}: доля рекламы по неделям {% for _, week, share in c.dots %}{{ week | week_ru }}: {{ share | pct }}; {% endfor %}">
+      {% for y in (chart_pad, chart_height / 2, chart_height - chart_pad) %}<path class="share-grid" d="M0,{{ y }} H{{ chart_width }}" vector-effect="non-scaling-stroke"></path>{% endfor %}
+      {% for d, _, _ in c.marks %}<path class="share-mark" d="{{ d }}" vector-effect="non-scaling-stroke"></path>{% endfor %}
+      {% if c.line %}<path class="share-line" d="{{ c.line }}" vector-effect="non-scaling-stroke"></path>{% endif %}
+      {% for d, week, share in c.dots %}<path class="share-dot" d="{{ d }}" vector-effect="non-scaling-stroke"><title>{{ week | week_ru }}: {{ share | pct }}</title></path>{% endfor %}
+    </svg>
+    <div class="share-axis">
+      <span>с {{ c.first_week | date_ru }}</span>
+      {% if c.last_week != c.first_week %}<span>с {{ c.last_week | date_ru }}</span>{% endif %}
+    </div>
+  </div>
+  {% if c.marks %}<div class="sub">Пунктир: в этот день изменились правила поиска рекламы. Прошлые недели не пересчитываются.</div>{% endif %}
+  {% endif %}
+</section>
+{% endfor %}
+
+<section class="panel legal share" id="method">
+  <h2>Как считаем</h2>
+  <ul>
+    <li>Доля это рекламные посты каналов списка, делённые на все их посты за неделю с понедельника по воскресенье по Москве.</li>
+    <li>Считаются посты с маркировкой и явными признаками рекламы. Если маркировку перестанут ставить, доля упадёт, а реклама останется.</li>
+    <li>Список каналов постоянный. В нём каналы нашего каталога, кроме иностранных, которые писали в каждую из двух начальных недель: у Telegram, ВКонтакте и YouTube это 14–20 и 21–27 декабря 2026 года, у MAX 4–10 и 11–17 января 2027 года. Замолчавший канал остаётся в списке. Канал, посты которого за начальные недели сохранились не полностью, в список не входит.</li>
+    <li>Канал входит в счёт недели, если мы прочитали его после её конца. Если прочитано меньше 75% каналов списка, цифру за неделю не показываем.</li>
+    <li>Неделя появляется на странице не раньше чем через 7 дней после воскресенья, после этого её цифра не меняется. Если меняются правила поиска рекламы, прошлые недели не пересчитываются, а на графике появляется отметка с датой.</li>
+    <li>Сравнивать площадки между собой нельзя: у каждой свой список каналов.</li>
+    <li>У MAX данные с января 2027 года.</li>
+    <li>Цифры на карточках каналов считаются иначе: там доля рекламы одного канала за последние 30 дней.</li>
+  </ul>
+</section>
+{% endblock %}

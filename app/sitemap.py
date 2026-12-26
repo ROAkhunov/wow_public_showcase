@@ -32,6 +32,8 @@ ADULT_CATEGORY = "18"
 
 #: страница «Все подборки» (T-160.1): ссылки ровно на подборки карты разделов.
 HUB_URL = "/podborki"
+# Доля рекламы по неделям (T-213.6). Адрес не меняется: на него ссылаются СМИ.
+REKLAMA_URL = "/reklama-v-telegram"
 
 #: площадки, у которых есть городские страницы; по ним же общая страница
 #: города `/city/<slug>` (T-137). YT здесь нет: на дампе 24.09 у него не больше
@@ -159,6 +161,11 @@ def section_paths(section_map: dict) -> list[str]:
     return paths + [e["url"] for e in section_map["entries"]]
 
 
+def section_file_paths(section_map: dict) -> list[str]:
+    """Всё содержимое `sitemap-sections.xml`: подборки и отдельные страницы."""
+    return section_paths(section_map) + [REKLAMA_URL]
+
+
 def file_rows(db, state, number: int, chunk: int) -> list[dict]:
     """Карточки файла карты `sitemap-channels-<number>.xml` при открытом
     составе (`state.active`): группа файла по id, не больше `chunk`."""
@@ -183,7 +190,7 @@ def open_paths(db, chunk: int) -> tuple[str, list[str] | None]:
     state = db.index_state()
     if not state.active:
         return state.schema, None
-    paths = section_paths(build_section_map(db))
+    paths = section_file_paths(build_section_map(db))
     for number in group_files(state):
         paths += [channel_path(r["platform"], r["username_lower"])
                   for r in file_rows(db, state, number, chunk)]

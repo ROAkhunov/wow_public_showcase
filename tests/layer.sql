@@ -269,3 +269,17 @@ CREATE TABLE "{schema}".channel_fact (
     tenths     SMALLINT NOT NULL CHECK (tenths BETWEEN 7 AND 10),
     PRIMARY KEY (channel_id, rank)
 );
+
+-- T-213.6. Доля рекламы по закрытым неделям для /reklama-v-telegram.
+CREATE TABLE "{schema}".ad_share_week (
+    platform  TEXT NOT NULL,
+    week      DATE NOT NULL,
+    share     DOUBLE PRECISION,
+    channels  INTEGER NOT NULL,
+    counted   INTEGER NOT NULL,
+    closed_on DATE NOT NULL,
+    PRIMARY KEY (platform, week)
+);
+CREATE TABLE "{schema}".ad_share_rules (
+    seen_on DATE NOT NULL
+);

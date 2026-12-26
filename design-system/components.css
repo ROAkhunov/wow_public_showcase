@@ -1478,3 +1478,27 @@ body:has(details.side-mobile[open]) .to-top {
 .hub-more[open] { display: flex; flex-direction: column; align-items: flex-start; }
 .hub-more[open] > summary { order: 2; }
 .hub-more[open] > .hub-grid { width: 100%; margin-top: var(--sp-3); }
+
+/* Доля рекламы по неделям (T-213.6): крупная цифра и линия по неделям. SVG
+   несёт только геометрию и тянется по ширине, подписи стоят разметкой: так они
+   читаются и на телефоне. Высота плота равна высоте viewBox. */
+.legal.share > h2:first-child { margin-top: 0; }
+.share-value { font-size: var(--fs-h1); font-weight: 700; letter-spacing: var(--tracking-head); }
+.share-value.none { font-size: var(--fs-h3); }
+.share-chart {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: var(--sp-2);
+  margin-top: var(--sp-4); font-size: var(--fs-meta); color: var(--dim);
+}
+.share-scale {
+  grid-column: 1; display: flex; flex-direction: column; justify-content: space-between;
+  text-align: right; line-height: 18px;
+}
+.share-plot { grid-column: 2; display: block; width: 100%; height: 140px; }
+.share-plot path { fill: none; }
+.share-grid { stroke: var(--line); stroke-width: 1; }
+.share-line { stroke: var(--ad); stroke-width: 2; stroke-linejoin: round; }
+.share-dot { stroke: var(--ad); stroke-width: 7; stroke-linecap: round; }
+.share-mark { stroke: var(--dim); stroke-width: 1; stroke-dasharray: 4 4; }
+.share-dates { grid-column: 2; position: relative; height: 18px; }
+.share-mark-date { position: absolute; left: var(--at); transform: translateX(calc(-1 * var(--at))); white-space: nowrap; }
+.share-axis { grid-column: 2; display: flex; flex-wrap: wrap; justify-content: space-between; column-gap: var(--sp-3); }

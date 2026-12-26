@@ -64,7 +64,8 @@ def test_closed_site_closes_it_too(podborki, client):
 
 
 def test_links_are_exactly_the_sections_map(podborki, client):
-    mapped = set(sections_map(client)) - {"/", "/podborki"}
+    # Страница доли рекламы (T-213.6) в том же файле карты, но не подборка.
+    mapped = set(sections_map(client)) - {"/", "/podborki", "/reklama-v-telegram"}
     found = set(links(main_part(client.get("/podborki").text)))
     assert found == mapped
     assert mapped == {
@@ -79,7 +80,7 @@ def test_links_are_exactly_the_sections_map(podborki, client):
 def test_sections_map_has_one_more_address(podborki, client):
     paths = sections_map(client)
     assert paths.count("/podborki") == 1
-    assert len(paths) == len(set(paths)) == 14
+    assert len(paths) == len(set(paths)) == 15
 
 
 def test_adult_topic_is_not_on_the_page(podborki, client):
