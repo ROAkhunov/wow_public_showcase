@@ -42,6 +42,7 @@ WIDER = (821, 1041, 1280, 1401, 1501)                        # здесь ещё
 PIC = '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="150"><rect width="300" height="150" fill="#caa"/></svg>'
 #: кнопка целиком на экране и ничем не закрыта, без прокрутки: playwright сам докрутил бы и до обрезанной
 HIT = "e => { const r = e.getBoundingClientRect(); return [8, r.width / 2, r.width - 8].every(x => e.contains(document.elementFromPoint(r.left + x, r.top + r.height / 2))); }"
+REST = 45                    # сколько секунд ждать, если живой сайт принял проверку за робота
 SHOTS = (390, 1024, 1280, 1366, 1440, 1536, 1920)
 TOPIC, CITY = quote("новости-и-сми"), "moskva"
 PAGES = ["/", "/tg", "/vk", "/max", "/yt", "/?sort=views", "/tg?sort=subs&dir=asc", "/tg?sort=adv&dir=asc", "/tg?page=2",
@@ -227,8 +228,11 @@ def sweep(job):
         page.on("pageerror", lambda e: errors.append(str(e)[:120]))
         page.on("response", lambda a: a.status >= 400 and "/assets/" in a.url and found.setdefault(("файл не открылся", f"{a.status} {urlparse(a.url).path}"), [0]))
         answer = page.goto(base + path, wait_until="load", timeout=20000)
+        if answer.status == 429:
+            time.sleep(REST)
+            answer = page.goto(base + path, wait_until="load", timeout=20000)
         settle(page)
-        if answer.status >= 500:
+        if answer.status >= 500 or answer.status == 429:
             found[("страница не открылась", str(answer.status))] = [0]
         for width in KEY if path in TWINS else PHONE + DESK:
             page.set_viewport_size(dict(width=width, height=900))
@@ -270,12 +274,24 @@ def act(job):
         app, ctx = browser(play, base, width)
         page = ctx.new_page()
 
-        def step(name, do):
+        refused = []
+        page.on("response", lambda a: a.status == 429 and refused.append(a.url))
+
+        def once(do):
             try:
-                why = do()
+                return do()
             except Exception as e:                      # noqa: BLE001: в отчёт идёт любая причина
                 why = str(e).split("\n")[0][:140]
-                why = f"нажатие ничего не сделало ({why})" if "Timeout" in why else why
+                return f"нажатие ничего не сделало ({why})" if "Timeout" in why else why
+
+        def step(name, do):
+            refused.clear()
+            why = once(do)
+            if why and refused:                         # лимит от роботов, а не поломка: переждать и повторить
+                time.sleep(REST)
+                refused.clear()
+                why = once(do)
+                why = f"сайт отказал по лимиту запросов, шаг не проверен ({why})" if why and refused else why
             if why:
                 bad.append((name, why, [width]))
 
@@ -546,7 +562,7 @@ def act(job):
     return path, bad
 
 
-def cards(base):
+def cards(base, count=1):
     """Адреса, которых заранее не знаем: карточка с каждой площадки, компания, сравнение."""
     from playwright.sync_api import sync_playwright
     out = []
@@ -559,7 +575,7 @@ def cards(base):
             return page.locator(css).evaluate_all("(e, a) => e.slice(0, a[0]).map(x => x.getAttribute(a[1]))", [count, key])
 
         for path in ("/tg", "/vk", "/max", "/yt", "/tg?page=900"):
-            out += links(path, ".t tbody tr.row .nm a")
+            out += links(path, ".t tbody tr.row .nm a.el", count)
         out += links("/advertisers", "main table a[href^='/advertisers/']")
         out.append("/compare?ids=" + ",".join(links("/tg", ".t [data-peek]", 4, "data-peek")))
         app.close()
@@ -591,6 +607,7 @@ def main():
     ap.add_argument("base", nargs="?", default="http://127.0.0.1:8611")
     ap.add_argument("--shots", help="папка для снимков")
     ap.add_argument("--page", action="append", help="только эти адреса")
+    ap.add_argument("--cards", type=int, default=3, help="сколько карточек взять из каждого списка")
     ap.add_argument("--jobs", type=int, default=4)
     ap.add_argument("--json", help="отчёт в файл")
     args = ap.parse_args()
@@ -599,7 +616,7 @@ def main():
         Path(args.shots).mkdir(parents=True, exist_ok=True)
     # браузер открывают только рабочие процессы: после него в самом скрипте они бы зависали
     with ProcessPoolExecutor(args.jobs) as pool:
-        pages = args.page or PAGES + pool.submit(cards, base).result()
+        pages = args.page or PAGES + pool.submit(cards, base, args.cards).result()
         pages = list(dict.fromkeys(pages))
         lists = [p for p in ("/", "/tg", f"/category/{TOPIC}", f"/city/{CITY}") if p in pages]
         acts = pool.map(act, [(base, "/", w, 1) for w in (390, 1440) if "/" in lists] +

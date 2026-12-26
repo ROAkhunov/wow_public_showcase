@@ -314,7 +314,7 @@ input.cm{height:22px;text-decoration:none;border:1px solid var(--border);border-
   .pop,.pop.lu{position:fixed;z-index:58;left:0;right:0;top:auto;bottom:0;width:auto;max-width:none;max-height:85vh;overflow-y:auto;border-radius:var(--r) var(--r) 0 0;padding:18px 16px 24px}
   .card{display:none}
 }
-@media (max-width:480px){.firms thead th{font-size:10px}.firms thead th:nth-child(2){width:56px!important}.firms thead th:nth-child(3){width:70px!important}.firms thead th:nth-child(4){width:62px!important}.firms td{padding-right:8px;overflow-wrap:anywhere}}
+@media (max-width:480px){.scale{height:56px}.scale .pt{width:70px;margin-left:-35px}.firms thead th{font-size:10px}.firms thead th:nth-child(2){width:56px!important}.firms thead th:nth-child(3){width:70px!important}.firms thead th:nth-child(4){width:62px!important}.firms td{padding-right:8px;overflow-wrap:anywhere}}
 /* низкий экран: меню листается вместе со страницей, иначе его низ не достать */
 @media (min-width:821px) and (max-height:660px){.side-in{position:static;min-height:0}}
 /* телефон боком и планшет: пальцем по мелкому полю айфон приблизил бы страницу */
@@ -328,7 +328,7 @@ input.cm{height:22px;text-decoration:none;border:1px solid var(--border);border-
 }
 @media (max-width:480px){.t .rb{zoom:.78}.ask[data-fb=found]>b{width:100%}.go{gap:12px;flex-wrap:wrap}.go .dim{margin-left:auto}}
 @media (max-width:380px){.chips .chip{padding-left:11px;padding-right:11px;font-size:13px}}
-@media (max-width:359px){.t .rb{display:none}.big b{font-size:22px}.big>div{min-width:0}.chips .chip{padding-left:8px;padding-right:8px;font-size:12px}.bt{padding:0 12px}.t tbody tr.row{column-gap:8px}.ord{padding:0 4px}}
+@media (max-width:359px){.scale .pt{font-size:11px}.t .rb{display:none}.big b{font-size:22px}.big>div{min-width:0}.chips .chip{padding-left:8px;padding-right:8px;font-size:12px}.bt{padding:0 12px}.t tbody tr.row{column-gap:8px}.ord{padding:0 4px}}
 /* невысокий телефон: снизу плашка закрыла бы кнопку заказа */
 @media (max-width:820px) and (max-height:700px){.cookie{top:64px;bottom:auto!important}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
