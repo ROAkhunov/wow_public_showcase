@@ -1,11 +1,11 @@
 {% extends "v2/base.html" %}{% import "v2/_macros.html" as m with context %}
 {% block title %}Тематики каналов: просмотры и реклама в каждой теме — Fomobase{% endblock %}
 {% block description %}Тематики каналов: сколько каналов в каждой, сколько просмотров обычно набирает пост, где чаще размещают рекламу и где растут подписчики.{% endblock %}
-{% macro col(key, name) %}<th class="r"{% if sort == key %} aria-sort="descending"{% endif %}><a href="{{ sort_link(key) }}">{{ name }}&nbsp;<i>{{ '↓' if sort == key else '↕' }}</i></a></th>{% endmacro %}
+{% macro col(key, name) %}<th class="r"{% if sort == key %} aria-sort="{{ 'ascending' if up else 'descending' }}"{% endif %}><a href="{{ sort_link(key) }}">{{ name }}&nbsp;<i>{{ ('↑' if up else '↓') if sort == key else '↕' }}</i></a></th>{% endmacro %}
 {% block body %}
 <header class="ph"><div><h1>Тематики</h1><p>{{ total }} {{ plural(total, 'тема', 'темы', 'тем') }}. Тематику знаем у {{ meta.topics_known | num }} каналов из {{ meta.channels | num }}. Канал может стоять в нескольких темах, поэтому сумма больше.</p></div><div><a class="u" href="/podborki">Все подборки <span class="n">{{ collections | num }}</span></a></div></header>
 {{ m.tabbar(tabs) }}
-<section class="pn sec"><div class="tw sc"><table class="d two" style="min-width:860px"><thead><tr><th style="width:28%">Тематика</th>{{ col('channels', 'Каналов') }}{{ col('views', 'Просмотров у поста') }}{{ col('ads', 'Размещали рекламу') }}{{ col('companies', 'Рекламодателей') }}{{ col('growing', 'Доля растущих каналов') }}{{ col('growth', 'Прирост за 28 дней') }}</tr></thead><tbody>
+<section class="pn sec"><div class="tw sc"><table class="d two six" style="min-width:1000px"><thead><tr><th style="width:21%">Тематика</th>{{ col('channels', 'Каналов') }}{{ col('views', 'Просмотров у поста') }}{{ col('ads', 'Размещали рекламу') }}{{ col('companies', 'Рекламодателей') }}{{ col('growing', 'Доля растущих каналов') }}{{ col('growth', 'Прирост за 28 дней') }}</tr></thead><tbody>
 {% for t in items %}<tr><td><a href="{{ t.url }}"><b>{{ t.name }}</b></a></td><td class="r n">{{ t.channels | num }}</td><td class="r n">{{ v2.short(t.views) }}</td><td class="r n">{{ v2.share(t.with_ads) }}</td><td class="r n">{{ t.companies | num }}</td><td class="r n">{{ v2.share(t.growing) }}</td><td class="r n">{{ v2.signed(t.g28) }}</td></tr>{% endfor %}</tbody></table></div></section>
-<p class="note" style="max-width:820px">Просмотры и прирост: медиана, у половины каналов больше, у половины меньше. Реклама и рекламодатели найдены по маркировке за полгода.</p>
+<p class="note" style="max-width:820px">Просмотры и прирост: медиана, у половины каналов больше, у половины меньше. Реклама и рекламодатели найдены по маркировке за полгода. В рекламодателях только компании, без ИП.</p>
 {% endblock %}

@@ -1,7 +1,7 @@
 {% extends "v2/base.html" %}{% import "v2/_macros.html" as m with context %}{% import "v2/_forms.html" as f with context %}
 {% block title %}{{ what }} — Fomobase{% endblock %}
 {% block body %}{% if broken %}<section class="pn empty"><h1>{{ what }}</h1><p>Попробуйте обновить её через минуту.</p><a class="bt bk" href="/">Подбор каналов</a></section>
-{% else %}<section class="pn empty"><h1>{{ 'Такой страницы нет' if what == 'Страница не найдена' else what }}</h1><p>Адрес изменился или канал больше не в базе.</p>
+{% else %}<section class="pn empty"><h1>{{ 'Такой страницы нет' if what == 'Страница не найдена' else what }}</h1><p>{{ 'Адрес изменился или канал больше не в базе.' if what == 'Страница не найдена' else 'Проверьте адрес или найдите нужное поиском.' }}</p>
 <form class="ask find" style="margin:0 0 14px;max-width:460px;flex-wrap:nowrap" action="/search" role="search" data-find><input class="in" name="q" type="search" placeholder="Название, @имя или ссылка" aria-label="Найти канал" autocomplete="off" maxlength="100"><button class="bt bk">Найти</button></form>
 <p style="margin:0"><a class="u" href="/">Все каналы</a>, <a class="u" href="/topics">темы</a>, <a class="u" href="/cities">города</a>, <a class="u" href="/rankings">рейтинги</a></p></section>
 {% if big_topics %}<section class="pn sec"><h2>Крупные темы</h2><div class="chips" style="margin-top:12px">{% for t in big_topics %}<a class="chip" href="{{ v2.topic_url(t.slug) }}">{{ t.name }} <span class="n">{{ t.channels | num }}</span></a>{% endfor %}</div></section>{% endif %}

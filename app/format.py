@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import html
 import re
 from datetime import date, datetime
 
@@ -150,8 +151,8 @@ _MAX_STUB = re.compile(r"MAX\s*[—–-]\s*быстрое и л[её]гкое п
 
 
 def channel_name(name: str | None, username: str) -> str:
-    """Имя канала для людей: пустое и служебное заменяет адрес."""
-    name = " ".join((name or "").split())
+    """Имя канала для людей: пустое и служебное заменяет адрес, коды вида `&amp;` из MAX раскрываем."""
+    name = " ".join(html.unescape(name or "").split())
     return f"@{username}" if not name or _MAX_STUB.match(name) else name
 
 

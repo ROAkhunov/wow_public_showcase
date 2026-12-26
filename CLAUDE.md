@@ -127,6 +127,9 @@ git config core.hooksPath .githooks
 - `.githooks/pre-commit` — сторож публичности. Останавливает коммит, если в индексе реальный срез,
   `.env`, дамп, ключ, похожая на секрет строка или файл тяжелее 512 КБ. Разовый обход, когда точно
   знаешь, что делаешь: `git commit --no-verify`.
+- `.githooks/pre-push` — правка вида нового фронта (`app/templates/v2`, `design-system/v2`, `app/v2/view.py`) не уезжает, пока на этих
+  файлах не прошла `deploy/look.py`: браузер на всей линейке ширин и нажатие каждого переключателя. Как запускать —
+  `deploy/README.md`, «Проверка вида».
 - `.claude/hooks/block-dangerous-git.sh` — сессионный хук Claude Code: `reset --hard`, `clean -f`,
   `branch -D`, `checkout .`, `push --force` агент не выполняет никогда. Обычный `git push` в
   список запретов не входит: пуш и раскатку на прод делает агент.

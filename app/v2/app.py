@@ -424,12 +424,13 @@ def create_front(old: FastAPI, settings: Settings) -> FastAPI:
     COLUMNS = {"channels": "channels", "views": "views", "ads": "with_ads", "companies": "companies",
                "growing": "growing", "growth": "g28"}
 
-    def sorted_norms(request: Request, items: list[dict]) -> tuple[list[dict], str]:
+    def sorted_norms(request: Request, items: list[dict]) -> tuple[list[dict], str, bool]:
         key = request.query_params.get("sort")
         key = key if key in COLUMNS else "channels"
         column = COLUMNS[key]
-        items.sort(key=lambda r: (r[column] is None, -(r[column] or 0), r["name"]))
-        return items, key
+        up = 1 if request.query_params.get("dir") == "asc" else -1
+        items.sort(key=lambda r: (r[column] is None, up * (r[column] or 0), r["name"]))
+        return items, key, up == 1
 
     @front.get("/topics", response_class=HTMLResponse)
     def topics_page(request: Request):
@@ -438,22 +439,28 @@ def create_front(old: FastAPI, settings: Settings) -> FastAPI:
         table = store.norm_table("topic")
         items = [dict(table[t["slug"]][platform or ""], name=t["name"], url=view.topic_url(t["slug"], platform))
                  for t in store.topics() if (platform or "") in table[t["slug"]]]
-        items, key = sorted_norms(request, items)
+        items, key, up = sorted_norms(request, items)
 
-        def link(p, sort):
-            pairs = [(k, v) for k, v in (("platform", p), ("sort", sort if sort != "channels" else None)) if v]
+        def link(p, sort, back=False):
+            pairs = [(k, v) for k, v in (("platform", p), ("sort", sort if sort != "channels" else None),
+                                         ("dir", "asc" if back else None)) if v]
             return "/topics" + (f"?{urlencode(pairs)}" if pairs else "")
 
         return known(request) or render(
             request, "topics.html", nav="topics", items=items,
-            ld=[index_page("Тематики", "/topics", [(i["name"], i["url"]) for i in items])], sort=key, total=len(store.topics()),
+            ld=[index_page("Тематики", "/topics", [(i["name"], i["url"]) for i in items])], sort=key, total=len(items),
             meta=store.meta(), collections=collections_total(),
-            sort_link=lambda k: link(platform, k),
-            tabs=[dict(name="Все площадки" if not p else PLATFORM_NAMES[p], url=link(p, key), on=p == platform)
+            up=up, sort_link=lambda k: link(platform, k, k == key and not up),
+            tabs=[dict(name="Все площадки" if not p else PLATFORM_NAMES[p], url=link(p, key, up), on=p == platform)
                   for p in (None, *PLATFORMS)])
 
     @front.get("/cities", response_class=HTMLResponse)
     def cities_page(request: Request):
+        def turn(sort, back):
+            pairs = [(k, v) for k, v in (("q", request.query_params.get("q")), ("sort", sort if sort != "channels" else None),
+                                         ("dir", "asc" if back else None)) if v]
+            return "/cities" + (f"?{urlencode(pairs)}" if pairs else "")
+
         table = store.norm_table("city")
         words = srch.normalize(request.query_params.get("q")).split()
         items = [dict(table[c["slug"]][""], name=c["name"], url=view.city_url(c["slug"]),
@@ -462,12 +469,12 @@ def create_front(old: FastAPI, settings: Settings) -> FastAPI:
                  for c in store.cities() if all(w in srch.normalize(c["name"]) for w in words)]
         if words and len(items) == 1:
             return moved(items[0]["url"])
-        items, key = sorted_norms(request, items)
+        items, key, up = sorted_norms(request, items)
         return known(request) or render(
             request, "cities.html", nav="cities", items=items, robots=None if items else FOLLOW,
             ld=[index_page("Города", "/cities", [(i["name"], i["url"]) for i in items])], sort=key, asked=" ".join(words),
             total=len(store.cities()), top=20 if not words else len(items),
-            sort_link=lambda k: "/cities" if k == "channels" else f"/cities?sort={k}")
+            up=up, sort_link=lambda k: turn(k, k == key and not up))
 
     def collections_total() -> int:
         """Сколько подборок на «Все подборки»: площадки, темы и города вместе с их площадками."""

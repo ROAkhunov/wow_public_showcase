@@ -6,7 +6,7 @@
 <div class="draw" data-compare="{{ items | map(attribute='id') | join(',') }}">
 {% if items %}<div class="pn"><div class="cmp" style="--n:{{ items | length + (1 if items | length < limit else 0) }}"><table class="d"><thead><tr><th style="width:170px"><span class="vh">Показатель</span></th>
 {% for r in items %}<th scope="col"><div class="hdr">{{ m.ava(r, '', settings.avatar_base) }}<button class="lk" type="button" data-remove="{{ r.id }}">Убрать</button></div><a href="{{ r.url }}"><b>{{ r.name }}</b></a><div class="note">{{ m.pf(r.platform) }} {{ r.code }}</div></th>{% endfor %}
-{% if items | length < limit %}<th style="width:150px"><a class="add" href="/">Добавить канал</a></th>{% endif %}</tr></thead><tbody>
+{% if items | length < limit %}<th style="width:150px"><a class="add" href="/" data-add>Добавить канал</a></th>{% endif %}</tr></thead><tbody>
 {% set gap = '<td></td>' | safe if items | length < limit else '' %}
 <tr>{{ line('Просмотров у поста', 'обычно за 30 дней') }}{% for r in items %}<td class="n">{{ r.views_shown if r.views is not none else 'нет данных' }}</td>{% endfor %}{{ gap }}</tr>
 <tr>{{ line('Тема и город') }}{% for r in items %}<td>{{ [r.topic, r.city] | select | join(', ') or 'не определили' }}</td>{% endfor %}{{ gap }}</tr>

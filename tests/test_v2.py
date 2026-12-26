@@ -14,6 +14,7 @@ from urllib.parse import quote
 import psycopg2
 import pytest
 
+from app.format import channel_name, channel_title
 from app.v2 import view
 from app.v2.query import parse
 from conftest import NOW
@@ -1007,3 +1008,74 @@ def test_platform_icons_are_served(web):
     assert 'href="/assets/v2/max.png"' in get(web, "/").text
     r = web.get("/assets/v2/max.png")
     assert r.status_code == 200 and r.headers["content-type"] == "image/png"
+
+
+# ── строка над списком: площадки, порядок и вид (26.12.2026) ─────────────────
+
+def orders(text):
+    """Выборы порядка на странице: (все варианты, выбранный)."""
+    out = []
+    for box in re.findall(r"<select[^>]*data-sort[^>]*>.*?</select>", text, re.S):
+        items = re.findall(r'<option value="([^"]*)"([^>]*)>([^<]*)', box)
+        out.append(([v for v, _, _ in items], [name for _, extra, name in items if "selected" in extra]))
+    return out
+
+
+@pytest.mark.parametrize("url,chosen", [
+    ("/", "Сначала с заказом"), ("/tg?sort=views", "По просмотрам"), ("/?sort=subs&dir=asc", "Меньше подписчиков"),
+    ("/city/kazan?sort=adv", "По рекламодателям")])
+def test_order_is_a_control_on_phone_and_desktop(web, url, chosen):
+    """Порядок меняют, а не читают: выбор есть рядом с условиями (телефон) и в строке площадок (компьютер)."""
+    text = get(web, url).text
+    found = orders(text)
+    assert len(found) == 2 and found[0] == found[1] and found[0][1] == [chosen]
+    assert found[0][0][0] == "" and {"views", "rate", "subs", "grow", "adv"} <= set(found[0][0])
+    row = text[text.index("data-oneline"):text.index("</section>", text.index("data-oneline"))]
+    assert "data-sort" in row and "Порядок:" not in text
+
+
+def test_nothing_to_order_in_an_empty_result(web):
+    row = get(web, "/tg?subs_min=900000000").text.split("data-oneline")[1][:3000]
+    assert "data-sort" not in row and "data-dense" not in row
+
+
+def test_look_check_knows_every_kind_of_page():
+    """Новый шаблон без адреса в `deploy/look.py` остался бы без проверки вида."""
+    look = (ROOT / "deploy" / "look.py").read_text(encoding="utf-8")
+    known = {"catalog": '"/tg"', "topic": "/category/", "channel": "nm a", "advertiser": "/advertisers/", "search": "/search?q=",
+             "collections": "/podborki", "compare": "/compare?ids=", "404": "/net-takoj-stranicy",
+             "thanks": None}                      # «Спасибо» открывается только после отправки формы
+    for file in sorted((ROOT / "app" / "templates" / "v2").glob("[!_]*.html")):
+        if file.stem != "base":
+            mark = known.get(file.stem, f'"/{file.stem}"')
+            assert mark is None or mark in look, file.name
+
+
+@pytest.mark.parametrize("page", ["/topics", "/cities"])
+def test_second_click_on_a_column_turns_the_order(web, page):
+    """Стрелка у колонки обещает обе стороны, как в списке каналов."""
+    down, up = get(web, f"{page}?sort=views").text, get(web, f"{page}?sort=views&dir=asc").text
+    assert f'href="{page}?sort=views&amp;dir=asc"' in down and 'aria-sort="descending"' in down
+    assert f'href="{page}?sort=views"' in up and 'aria-sort="ascending"' in up and "↑" in up
+
+
+def test_order_of_cities_keeps_the_search(web, path):
+    with sqlite3.connect(path) as db:       # второй город: по одному найденному сайт сразу уводит на его страницу
+        for table, key in (("city", "slug"), ("norm", "slug")):
+            names = [r[1] for r in db.execute(f"PRAGMA table_info({table})")]
+            picked = ", ".join("'kazan-2'" if n == key else "'Казань вторая'" if n == "name" else n for n in names)
+            db.execute(f"INSERT INTO {table} SELECT {picked} FROM {table} WHERE {key} = 'kazan'")
+    text = get(web, "/cities?q=" + quote("казань")).text
+    links = re.findall(r'<th class="r"[^>]*><a href="([^"]*)"', text)
+    assert links and all("q=" in x for x in links)
+
+
+def test_topics_count_matches_the_table(web):
+    text = get(web, "/topics?platform=vk").text
+    said = int(re.search(r"<h1>Тематики</h1><p>(\d+)", text)[1])
+    assert said == text.split("<tbody>")[1].split("</tbody>")[0].count("<tr>")
+
+
+def test_codes_in_max_names_are_decoded():
+    assert channel_name("Находки WB &amp; OZON", "wb") == "Находки WB & OZON"
+    assert channel_title("&quot;Смех&quot;", "smeh", "max").startswith('"Смех"')

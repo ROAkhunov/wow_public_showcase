@@ -1,0 +1,20 @@
+#!/bin/bash
+# Правки вида нового фронта не уезжают без проверки в браузере: 26.12.2026 на прод ушла строка,
+# которая ломалась на две на ширинах между снимками. Проверка: `deploy/look.py`, около минуты.
+#
+# Разовый обход, когда точно знаешь, что делаешь: git push --no-verify
+
+LOOKS="app/templates/v2 design-system/v2 design-system/fonts app/v2/view.py"
+NONE=0000000000000000000000000000000000000000
+
+while read -r _ local _ remote; do
+  [ "$local" = "$NONE" ] && continue
+  [ "$remote" = "$NONE" ] && remote=$(git merge-base "$local" origin/main 2>/dev/null)
+  [ -n "$remote" ] && git diff --quiet "$remote" "$local" -- $LOOKS 2>/dev/null && continue
+  if ! python3 "$(git rev-parse --show-toplevel)/deploy/look.py" --stamp; then
+    echo "ОТКАЗ: вид нового фронта изменился, а проверка на этих файлах не пройдена." >&2
+    echo "Запусти: python3 deploy/look.py http://127.0.0.1:8611 (как поднять сайт: deploy/README.md, «Проверка вида»)" >&2
+    exit 1
+  fi
+done
+exit 0

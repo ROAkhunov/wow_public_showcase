@@ -275,6 +275,25 @@ sudo -u postgres psql -d showcase -c 'CREATE ROLE fomobase_passport LOGIN' \
 Убрать блок со всех карточек: остановить отправку у источника, `DELETE FROM public.channel_passport` и сброс кэша
 (`wow-showcase-cache-force`). В бэкап `public` данные этой таблицы не идут: источник пришлёт их заново.
 
+## Проверка вида (26.12.2026)
+
+Перед каждой выкладкой, где тронуты `app/templates/v2`, `design-system/v2`, шрифты или `app/v2/view.py`. Без неё `.githooks/pre-push` не отправит правку.
+
+```bash
+python3 deploy/look.py http://127.0.0.1:8611      # около минуты; нужен playwright с chromium
+```
+
+Открывает 37 страниц на 34 ширинах и нажимает все переключатели. Правила перечислены в `RULES`, действия в `act`; их
+проверяли порчей: 95 поломок вида и действий, все ловятся. Новая граница `@media` добавляется в `DESK` или `PHONE`. Новый вид
+страницы или новый переключатель: сразу добавить адрес в `PAGES` или шаг в `act`. Строке, которая не должна
+ломаться, в шаблоне ставится `data-oneline`. Замечание исправляют или, если правило ошиблось, уточняют правило; пропускать нельзя.
+
+Данные нужны живые, на выдуманных всё короче. Сайт у себя: туннель `ssh -f -N -L 15433:localhost:5432 <прод>`, копии
+`/var/lib/wow-showcase/front.sqlite` и `search.sqlite`, в окружении `SHOWCASE_DSN` на порт 15433, `SHOWCASE_FRONT_FILE`,
+`SHOWCASE_SEARCH_INDEX` и `SHOWCASE_FRONT_OPEN=1`. База боевая: только смотреть, **формы не отправлять**.
+
+После выкладки то же по живому сайту: `python3 deploy/look.py https://fomobase.ru`.
+
 ## Новый фронт (25.12.2026)
 
 Включить себе: `https://fomobase.ru/?ui=new`, вернуть прежний: `https://fomobase.ru/?ui=old`.
@@ -316,5 +335,5 @@ cp deploy/nginx-fomobase-v2.conf /etc/nginx/conf.d/fomobase-v2.conf             
 `"1" "";`, `nginx -t`, перезапуск сервиса, reload nginx и сразу очистить
 кэш: зону `fomobase-v2` целиком (в ней ответы с `noindex`) и `/robots.txt`, `/sitemap*.xml`, `/llms.txt` в основной. Откат — те же две правки обратно.
 
-Цели Метрики создаёт `deploy/metrika_goals.py` по временному токену с правами `metrika:read` и `metrika:write` (спрашивает при запуске, на диск не класть); повторный запуск дублей не делает. Созданы 25.12.2026: 18 событий и составная; `feedback_open`, `feedback_sent`, `peek_open`, `passport_vote` ждут следующего запуска.
+Цели Метрики создаёт `deploy/metrika_goals.py` по временному токену с правами `metrika:read` и `metrika:write` (спрашивает при запуске, на диск не класть); повторный запуск дублей не делает. Созданы 25 и 26.12.2026: 22 события и составная, автоцели Метрики удалены. В Google Analytics уходит одно событие `order_click`, оно ключевое; из автоматических сборов оставлены просмотры, прокрутка и внешние ссылки.
 Паспорта приходят в формате 2: ещё `advertised`, `avoid` и `public.company_kind`; формат 1 тоже принимается.

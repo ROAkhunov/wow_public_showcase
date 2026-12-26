@@ -54,7 +54,11 @@
     toast(added ? 'В список добавлено: ' + channels(added) : had >= MAX_LIST ? 'В списке уже ' + MAX_LIST + ' каналов, больше не поместится' : 'Уже в списке');
     counts();
   }
-  function openCompare(ids) { save('fb.compare', ids); location.href = '/compare?ids=' + ids.join(','); }
+  // «Добавить канал» в сравнении: выбранное дальше дополняет его, а не заменяет
+  function adding() { try { return sessionStorage.getItem('fb.add') === '1' && cmp().length > 0; } catch (e) { return false; } }
+  d.addEventListener('click', function (e) { if (e.target.closest('[data-add]')) try { sessionStorage.setItem('fb.add', '1'); } catch (x) {} });
+  function toCompare(rows) { return adding() ? cmp().concat(rows.filter(function (i) { return cmp().indexOf(i) < 0; })) : rows; }
+  function openCompare(ids) { try { sessionStorage.removeItem('fb.add'); } catch (e) {} save('fb.compare', ids); location.href = '/compare?ids=' + ids.join(','); }
 
   // ── выбор строк
   var panel = $('[data-picks]'), place = panel && panel.getAttribute('data-picks'), selectedOnce = false;
@@ -73,7 +77,8 @@
     $('[data-sum]', panel).textContent = (one && seen.length ? 'Просмотров у поста ' + short(sum(seen, 'v')) +
       (seen.length < n ? ' (у ' + seen.length + ' из ' + n + ')' : '') + ', п' : 'П') + 'одписчиков ' + short(sum(rows, 's'));
     var b = $('[data-act=compare]', panel);
-    b.setAttribute('aria-disabled', n < 2 || n > MAX_CMP);
+    var total = toCompare(ids(rows)).length;
+    b.setAttribute('aria-disabled', total < 2 || total > MAX_CMP); b.textContent = adding() ? 'Добавить к сравнению' : 'Сравнить';
   }
   d.addEventListener('change', function (e) {
     var box = e.target;
@@ -157,8 +162,9 @@
     csv: function () { csv(ids(picked()), place); },
     list: function () { addToList(ids(picked()), place); clear(); },
     compare: function (b) {
-      if (b.getAttribute('aria-disabled') === 'true') return toast('Для сравнения отметьте от двух до пяти каналов');
-      openCompare(ids(picked()));
+      var set = toCompare(ids(picked()));
+      if (b.getAttribute('aria-disabled') === 'true') return toast(adding() ? 'В сравнении помещается пять каналов, сейчас вышло бы ' + set.length : 'Для сравнения отметьте от двух до пяти каналов');
+      openCompare(set);
     },
     drop: function () {
       var gone = ids(picked());
@@ -233,14 +239,15 @@
   }
 
   // ── условия: число на кнопке, отправка без пустых полей
-  var form = $('[data-cond]');
+  var form = $('[data-cond]'), was = '';
   function query() {
     var p = new URLSearchParams();
     new FormData(form).forEach(function (v, k) { if (String(v).trim()) p.append(k, String(v).trim()); });
     return p;
   }
-  function apply() {
+  function apply(sort) {
     var p = query(), fields = [];
+    if (typeof sort === 'string') { p.delete('sort'); p.delete('dir'); if (sort) p.set('sort', sort); }
     p.forEach(function (v, k) { if (!/^(platform|sort|dir)$/.test(k)) fields.push(k.replace(/_(min|max)$/, '')); });
     goal('filter_apply', { fields: fields.filter(function (f, i) { return fields.indexOf(f) === i; }).sort().join(',') });
     location.href = form.getAttribute('action') + (p.toString() ? '?' + p : '');
@@ -253,10 +260,12 @@
     form.addEventListener('submit', function (e) { e.preventDefault(); apply(); });
     form.addEventListener('change', function (e) {
       var bar = e.target.closest('.bar');
-      if (wide.matches && !more.checked && bar && (e.target.tagName === 'SELECT' || e.target.name === 'order')) return apply();
+      if (wide.matches && bar && (e.target.tagName === 'SELECT' || e.target.name === 'order')) return apply();
       recount();
     });
     form.addEventListener('input', recount);
+    was = query().toString();
+    all('.dd', form).forEach(function (x) { x.addEventListener('toggle', function () { if (!x.open && wide.matches && query().toString() !== was) apply(); }); });
     more.addEventListener('change', recount);
   }
   function recount() {
@@ -270,13 +279,15 @@
     }, 350);
   }
 
-  var order = $('[data-sort]');
-  if (order) order.addEventListener('change', function () {
+  // порядок: на широком экране стоит в строке площадок, на телефоне рядом с условиями
+  all('[data-sort]').forEach(function (order) { order.addEventListener('change', function () {
     var p = new URLSearchParams(location.search);
     ['sort', 'dir', 'page'].forEach(function (k) { p.delete(k); });
-    if (order.value) { p.set('sort', order.value); goal('sort_change', { column: order.value }); }
+    if (order.value) goal('sort_change', { column: order.value });
+    if (form && query().toString() !== was) return apply(order.value);      // заодно применяем то, что уже набрано в условиях
+    if (order.value) p.set('sort', order.value);
     location.href = location.pathname + (p.toString() ? '?' + p : '');
-  });
+  }); });
 
   // ── подсказки к цифрам и карточка канала. Текст берётся со страницы, карточка грузится при наведении
   var tip = null, tipFor = null, tipTimer, hover = window.matchMedia('(hover:hover)').matches, cards = {}, over = null;
@@ -320,7 +331,10 @@
   d.addEventListener('keydown', function (e) {
     if (e.key !== 'Escape') return;
     over = null; hide();
-    all('details.fb[open], details.dd[open]').forEach(function (x) { x.open = false; $('summary', x).focus(); });
+    all('details.fb[open], details.dd[open]').forEach(function (x) {
+      if (x.matches('.dd')) all('input', x).forEach(function (i) { i.value = i.defaultValue; });     // отмена, а не «применить»
+      x.open = false; $('summary', x).focus();
+    });
   });
 
   // ── отзывы: та же отправка, но без перезагрузки
@@ -426,12 +440,22 @@
 
   // «Назад» возвращает и выбранные поля, хотя список на странице прежний: ставим их по адресу.
   function fields() {
-    if (order) all('option', order).forEach(function (o) { o.selected = o.defaultSelected; });
+    all('[data-sort] option').forEach(function (o) { o.selected = o.defaultSelected; });
     if (!form) return;
     var open = more.checked; form.reset(); more.checked = open;
     all('[data-show]', form).forEach(function (b) { b.textContent = 'Показать'; });
   }
   window.addEventListener('pageshow', function () { counts(); restore(); fields(); });
   window.addEventListener('storage', counts);
+  // выбранная площадка и столбец, по которому стоит порядок, на узком экране видны сразу
+  function reveal() {
+    all('.tl [aria-current], .tw th[aria-sort]').forEach(function (on) {
+      var row = on.closest('.tl,.tw'), a = on.getBoundingClientRect(), b = row.getBoundingClientRect(), left = b.left, right = b.right;
+      if (row.scrollWidth <= row.clientWidth || !a.width) return;
+      if (on.closest('.t')) { left = on.parentNode.children[1].getBoundingClientRect().right; right = on.parentNode.lastElementChild.getBoundingClientRect().left; }  // края заняты закреплёнными столбцами
+      if (a.right > right || a.left < left) row.scrollLeft += (a.left + a.right - left - right) / 2;
+    });
+  }
+  reveal(); window.addEventListener('resize', reveal);
   counts(); dense(); avatars(d); restore(); showList();
 })();

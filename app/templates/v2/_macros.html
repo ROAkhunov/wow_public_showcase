@@ -9,7 +9,7 @@
 
 {% macro ratebar(b) %}{% if b %}<span class="rb" data-tip="{{ b.tip }}" role="img" aria-label="{{ b.tip }}">{% if b.width %}<i{% if b.low %} class="lo"{% endif %} style="left:{{ b.left }}px;width:{{ b.width }}px"></i>{% endif %}{% if b.cut is not none %}<u style="left:{{ b.cut }}px"></u>{% endif %}</span>{% endif %}{% endmacro %}
 
-{% macro order(r, place) %}{% if r.order %}<a class="ord" href="{{ r.order }}" target="_blank" rel="sponsored nofollow noopener" data-goal="order_click" data-p='{"place":"{{ place }}","platform":"{{ r.platform }}"}'>Заказать</a>{% else %}<span class="own" {{ t('own') }}>заказ<br>у владельца</span>{% endif %}{% endmacro %}
+{% macro order(r, place) %}{% if r.order %}<a class="ord" href="{{ r.order }}" target="_blank" rel="sponsored nofollow noopener" data-goal="order_click" data-p='{"place":"{{ place }}","platform":"{{ r.platform }}"}'>Заказать</a>{% else %}<span class="own" {{ t('own') }}>заказ <br>у владельца</span>{% endif %}{% endmacro %}
 
 {% macro head(key, name, note='', q=none, sort_link=none, cls='') %}
 <th scope="col" class="{{ cls }}"{% if q and q.sort == key %} aria-sort="{{ 'ascending' if q.ascending else 'descending' }}"{% endif %}>{% if sort_link %}<a href="{{ sort_link(key) }}" rel="nofollow" {{ t(key) }} data-goal="sort_change" data-p='{"column":"{{ key }}"}'>{{ name }}<i>{% if q and q.sort == key %}{{ '↑' if q.ascending else '↓' }}{% else %}↕{% endif %}</i></a>{% else %}<span {{ t(key) }}>{{ name }}</span>{% endif %}{% if key == 'rate' %}<small class="ax"><span>ниже</span><span></span><span>выше обычного</span></small>{% elif note %}<small>{{ note }}</small>{% endif %}</th>
@@ -43,20 +43,25 @@
 </tbody></table></div>
 {% endmacro %}
 
-{% macro tabbar(tabs, label='Площадки', dense=false, note='') %}
-<div class="pn tabp"><div class="tabs" role="navigation" aria-label="{{ label }}">{% for t in tabs %}{% if t.n is defined and not t.n and not t.on %}<span class="chip dim">{{ t.name }} <span class="n">0</span></span>{% else %}<a class="chip" href="{{ t.url }}"{% if t.on %} aria-current="page"{% endif %}>{{ t.name }}{% if t.n is defined %} <span class="n">{{ t.n | num }}</span>{% endif %}</a>{% endif %}{% endfor %}
-{% if dense or note %}<div class="right"><span>{{ note }}</span>{% if dense %}<span class="dens"><button type="button" data-dense="0" aria-pressed="true">С описанием</button><button type="button" data-dense="1" aria-pressed="false">Плотно</button></span>{% endif %}</div>{% endif %}</div></div>
+{# Порядок списка. Обратный порядок приходит с заголовка колонки: его в списке нет, поэтому он добавляется, только когда включён. #}
+{% macro sorter(q, cls='') %}{% set names = (('', 'Сначала с заказом', ''), ('views', 'По просмотрам', 'Меньше просмотров'), ('rate', 'Чаще видят пост', 'Реже видят пост'), ('subs', 'По подписчикам', 'Меньше подписчиков'), ('grow', 'По приросту', 'Меньше прирост'), ('adv', 'По рекламодателям', 'Меньше рекламы')) %}
+<select class="bt sel{{ ' ' ~ cls if cls }}" data-sort aria-label="Порядок" autocomplete="off">{% for value, name, back in names %}<option value="{{ value }}"{% if (q.sort or '') == value and not q.ascending %} selected{% endif %}>{{ name }}</option>{% if q.ascending and q.sort == value %}<option value="{{ value }}" data-asc selected>{{ back }}</option>{% endif %}{% endfor %}</select>{% endmacro %}
+
+{# Одна строка на любой ширине: площадки слева, порядок и вид справа. Не помещается, значит ужимается по шагам в v2.css, а не переносится. #}
+{% macro tabbar(tabs, label='Площадки', dense=false, q=none) %}
+<div class="pn tabp"><div class="tabs" data-oneline><div class="tl" role="navigation" aria-label="{{ label }}">{% for t in tabs %}{% if t.n is defined and not t.n and not t.on %}<span class="chip dim">{{ t.name }} <span class="n">0</span></span>{% else %}<a class="chip" href="{{ t.url }}"{% if t.on %} aria-current="page"{% endif %}>{{ t.name }}{% if t.n is defined %} <span class="n">{{ t.n | num }}</span>{% endif %}</a>{% endif %}{% endfor %}</div>
+{% if dense or q %}<div class="right">{% if q %}<label class="srt"><span>Порядок</span>{{ sorter(q) }}</label>{% endif %}{% if dense %}<span class="dens">{% for value, name, lines in (('0', 'С описанием', 'M2 4h12M2 7h7M2 11h12M2 14h7'), ('1', 'Плотно', 'M2 3.5h12M2 6.5h12M2 9.5h12M2 12.5h12')) %}<button type="button" data-dense="{{ value }}" aria-pressed="{{ 'false' if loop.last else 'true' }}" aria-label="{{ name }}" title="{{ name }}"><svg viewBox="0 0 16 17" aria-hidden="true"><path d="{{ lines }}"/></svg><span>{{ name }}</span></button>{% endfor %}</span>{% endif %}</div>{% endif %}</div></div>
 {% endmacro %}
 
 {% macro pager(page, pages, link, total=none, size=50, shown=0) %}
-{% if total %}<nav class="pager" aria-label="Страницы"><span>{% if pages < 2 %}Показаны все {{ total | num }}{% elif page == 1 and shown %}Показаны {{ shown }} {{ plural(shown, 'канал', 'канала', 'каналов') }} из {{ total | num }}{% else %}{{ ((page - 1) * size + 1) | num }}–{{ [page * size, total] | min | num }} из {{ total | num }}{% endif %}</span>
+{% if total %}<nav class="pager" aria-label="Страницы" data-oneline="desk"><span>{% if pages < 2 %}{{ 'Показан один канал' if total == 1 else 'Показаны все ' ~ (total | num) }}{% elif page == 1 and shown %}Показаны {{ shown }} {{ plural(shown, 'канал', 'канала', 'каналов') }} из {{ total | num }}{% else %}{{ ((page - 1) * size + 1) | num }}–{{ [page * size, total] | min | num }} из {{ total | num }}{% endif %}</span>
 {% if pages > 1 %}{% if page > 1 %}<a class="bt" href="{{ link(page - 1) }}" rel="prev">Назад</a>{% endif %}
 {% set ns = namespace(last=0) %}{% for n in [1, page - 1, page, page + 1, pages] | unique | sort if 1 <= n <= pages %}{% if n > ns.last + 1 %}<span class="dim">…</span>{% endif %}{% if n == page %}<b class="n" aria-current="page">{{ n | num }}</b>{% else %}<a class="n" href="{{ link(n) }}">{{ n | num }}</a>{% endif %}{% set ns.last = n %}{% endfor %}
 {% if page < pages %}<a class="bt" href="{{ link(page + 1) }}" rel="next">Дальше</a>{% endif %}{% endif %}</nav>{% endif %}
 {% endmacro %}
 
 {% macro picks(place) %}
-<div class="picks" data-picks="{{ place }}" hidden><b data-picked></b><button class="lk" type="button" data-act="clear">Снять выбор</button><span class="sum second"><span data-sum {{ t('sum') }}></span></span>
+<div class="picks" data-picks="{{ place }}" data-oneline="desk" hidden><b data-picked></b><button class="lk" type="button" data-act="clear">Снять выбор</button><span class="sum second"><span data-sum {{ t('sum') }}></span></span>
 <button class="bt wide" type="button" data-act="csv" {{ t('csv') }}>Скачать CSV</button><button class="bt" type="button" data-act="list">В мой список</button><button class="bt bk" type="button" data-act="compare">Сравнить</button></div>
 {% endmacro %}
 
@@ -65,7 +70,7 @@
 {% endmacro %}
 
 {% macro conditions(cond, default_link='') %}{% set q = cond.q %}
-<div class="cbtn"><button class="bt" type="button" data-open-cond>Условия{% if q.conditions %} <span class="mark n">{{ q.conditions }}</span>{% endif %}</button>{% if cond.action != '/rankings' %}<select class="bt" data-sort aria-label="Порядок">{% for value, name in (('', 'Сначала с заказом'), ('views', 'Больше просмотров'), ('rate', 'Чаще видят пост'), ('subs', 'Больше подписчиков'), ('grow', 'Быстрее растут'), ('adv', 'Больше рекламодателей')) %}<option value="{{ value }}"{% if (q.sort or '') == value and not q.ascending %} selected{% endif %}>{{ name }}</option>{% endfor %}</select>{% endif %}</div>
+<div class="cbtn"><button class="bt" type="button" data-open-cond>Условия{% if q.conditions %} <span class="mark n">{{ q.conditions }}</span>{% endif %}</button>{% if cond.action != '/rankings' %}{{ sorter(q) }}{% endif %}</div>
 <div class="cond pn"><form action="{{ cond.action }}" method="get" data-cond>
 {% if q.platform %}<input type="hidden" name="platform" value="{{ q.platform }}">{% endif %}
 {% if q.sort %}<input type="hidden" name="sort" value="{{ q.sort }}">{% if q.ascending %}<input type="hidden" name="dir" value="asc">{% endif %}{% endif %}
@@ -74,7 +79,7 @@
 <label class="f{% if q.city %} on{% endif %}"><span class="lb">Город</span><select name="city"><option value="">Любой</option>{% for c in cond.cities %}<option value="{{ c.slug }}"{% if c.slug == q.city %} selected{% endif %}>{{ c.name }}</option>{% endfor %}</select></label>
 <label class="f{% if q.topic %} on{% endif %}"><span class="lb">Тематика</span><select name="cat"><option value="">Любая</option>{% for t in cond.topics %}<option value="{{ t.slug }}"{% if t.slug == q.topic %} selected{% endif %}>{{ t.name }}</option>{% endfor %}{% if q.topic and q.topic not in cond.topics | map(attribute='slug') %}<option value="{{ q.topic }}" selected>{{ q.topic }}</option>{% endif %}</select></label>
 {% set low, high = q.ranges.get('subs_min'), q.ranges.get('subs_max') %}
-<details class="dd"><summary class="f{% if low is not none or high is not none %} on{% endif %}"><span class="lb">Подписчики</span><b class="el">{% if low is none and high is none %}Любое число{% else %}{% if low is not none %}от {{ v2.short(low) }}{% endif %}{% if high is not none %} до {{ v2.short(high) }}{% endif %}{% endif %}</b></summary><div>{{ range(cond, 'subs') }}<button class="bt bk" style="margin-top:12px;width:100%" type="submit" data-show>Показать</button></div></details>
+<details class="dd"><summary class="f{% if low is not none or high is not none %} on{% endif %}"><span class="lb">Подписчики</span><b class="el">{% if low is none and high is none %}Любое число{% else %}{% if low is not none and high is not none %}{{ v2.short(low) }}–{{ v2.short(high) }}{% elif high is none %}от {{ v2.short(low) }}{% else %}до {{ v2.short(high) }}{% endif %}{% endif %}</b></summary><div>{{ range(cond, 'subs') }}<button class="bt bk" style="margin-top:12px;width:100%" type="submit" data-show>Показать</button></div></details>
 <label class="chk"><input class="ck" type="checkbox" name="order" value="1"{% if q.order %} checked{% endif %}><span>Можно заказать рекламу</span></label>
 <label class="f fm{% if q.more %} on{% endif %}" for="more"><span class="lb">Ещё условия</span><b>{% if q.more %}Задано: {{ q.more }}{% else %}Не заданы{% endif %}</b></label>
 </div>
