@@ -1024,6 +1024,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def ad_share_page(request: Request):
         build = app.state.db.build()
         marks = freshness(build)
+        if request.scope.get("fb_ui"):
+            # Обёртка нового вида: своя метка, иначе после смены вида или стилей пришёл бы 304.
+            marks["ETag"] = f'W/"{build.schema}-v2-{app.state.templates.env.globals["v2_version"]}"'
         already = unchanged(request, marks)
         if already is not None:
             return already
@@ -1036,8 +1039,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                chart=share_chart(own, rule_days)))
         response = render(request, "reklama.html", blocks=blocks, built_at=build.built_at,
                           updated=max((w["closed_on"] for w in weeks), default=None),
-                          chart_width=SHARE_WIDTH, chart_height=SHARE_HEIGHT,
-                          chart_pad=SHARE_PAD_Y)
+                          chart_width=SHARE_WIDTH, chart_height=SHARE_HEIGHT, chart_pad=SHARE_PAD_Y,
+                          robots=None if settings.front_open and not settings.noindex else CLOSED)
         response.headers.update(marks)
         return response
 

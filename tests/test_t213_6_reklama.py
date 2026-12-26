@@ -274,3 +274,37 @@ def test_conditional_request(layer, make_client):
     first = site.get(PAGE)
     again = site.get(PAGE, headers={"if-none-match": first.headers["etag"]})
     assert again.status_code == 304
+
+
+# ── новый вид ────────────────────────────────────────────────────────────────
+
+def test_page_in_the_new_view(layer, make_client):
+    """Та же страница в обёртке нового вида: открыта для поиска, своя метка для 304."""
+    seed(layer).go_live()
+    site = make_client(noindex=False, front_open=True)
+    new = {"X-Fomobase-UI": "2"}
+    answer = site.get(PAGE + "?utm_source=smi", headers=new, follow_redirects=False)
+    assert answer.status_code == 200
+    assert "/assets/v2/v2.css" in answer.text and "/assets/components.css" not in answer.text
+    assert "x-robots-tag" not in answer.headers and "noindex" not in answer.text
+    assert f'rel="canonical" href="https://fomobase.ru{PAGE}"' in answer.text
+    assert "4,7%" in text_of(block(answer.text, "tg")) and dots(answer.text) == 6
+
+    tag = answer.headers["etag"]
+    assert tag != site.get(PAGE).headers["etag"]
+    assert site.get(PAGE, headers={**new, "if-none-match": tag}).status_code == 304
+    assert site.get(PAGE, headers={"if-none-match": tag}).status_code == 200
+
+
+def test_new_view_is_closed_while_it_is_not_open(layer, make_client):
+    seed(layer).go_live()
+    answer = make_client(noindex=False).get(PAGE, headers={"X-Fomobase-UI": "2"})
+    assert "noindex" in answer.headers["x-robots-tag"] and 'name="robots" content="noindex' in answer.text
+
+
+def test_new_view_styles_cover_the_chart():
+    from app.v2.app import ASSETS
+
+    css = (ASSETS / "v2.css").read_text(encoding="utf-8")
+    for name in ("share-value", "share-plot", "share-line", "share-dot", "share-mark", "share-axis"):
+        assert f".{name}" in css, name

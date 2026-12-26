@@ -25,7 +25,7 @@ from app.format import channel_title, clip, clip_lines, num, strip_ad_contacts
 from app.query import SearchQuery
 from app.report import safe_back
 from app.settings import PLATFORM_CODES, PLATFORM_NAMES, PLATFORMS, Settings
-from app.sitemap import ADULT_CATEGORY, MIN_LANDING_CHANNELS
+from app.sitemap import ADULT_CATEGORY, MIN_LANDING_CHANNELS, REKLAMA_URL
 from app.v2 import feedback as fbk
 from app.v2 import view
 from app.v2.query import RANGES, Query, parse, parse_ids, query_string
@@ -57,7 +57,7 @@ PAGES_MAP = "/sitemap-pages.xml"
 FOLLOW = "noindex, follow"
 CLOSED = "noindex, nofollow"
 #: на эти адреса отвечает прежнее приложение, страницы — в новой обёртке.
-SHARED = ("/assets/", "/report", "/privacy", "/robots.txt", "/sitemap", "/favicon.ico", "/apple-touch-icon.png")
+SHARED = ("/assets/", "/report", "/privacy", REKLAMA_URL, "/robots.txt", "/sitemap", "/favicon.ico", "/apple-touch-icon.png")
 
 
 def own_params(request: Request) -> QueryParams:
