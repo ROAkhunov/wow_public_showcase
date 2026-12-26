@@ -289,6 +289,7 @@ def act(job):
             why = once(do)
             if why and refused:                         # лимит от роботов, а не поломка: переждать и повторить
                 time.sleep(REST)
+                page.goto(base + path, timeout=20000)   # сейчас открыта страница отказа, шаг начинают со списка
                 refused.clear()
                 why = once(do)
                 why = f"сайт отказал по лимиту запросов, шаг не проверен ({why})" if why and refused else why
@@ -301,7 +302,9 @@ def act(job):
         def param(key):
             return parse_qs(urlparse(page.url).query).get(key, [""])[0]
 
-        page.goto(base + path, timeout=20000)
+        if page.goto(base + path, timeout=20000).status == 429:
+            time.sleep(REST)
+            page.goto(base + path, timeout=20000)
         usual = rows()
         order = page.locator("[data-sort]:visible")
 
